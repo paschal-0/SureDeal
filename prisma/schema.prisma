@@ -1,0 +1,379 @@
+// SureDeal — Prisma Schema
+// Escrow fintech platform data models
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================
+// AUTH & USERS
+// ============================================================
+
+enum UserRole {
+  BUYER
+  SELLER
+  ADMIN
+}
+
+enum KycStatus {
+  NONE
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+model User {
+  id             String    @id @default(cuid())
+  email          String    @unique
+  phone          String?   @unique
+  name           String?
+  password       String?
+  image          String?
+  role           UserRole  @default(BUYER)
+  kycStatus      KycStatus @default(NONE)
+  bvn            String?
+  bankName       String?
+  bankAccountNo  String?
+  bankAccountName String?
+  bankCode       String?
+  emailVerified  DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  // Relations
+  accounts       Account[]
+  sessions       Session[]
+  escrowsAsBuyer  Escrow[] @relation("BuyerEscrows")
+  escrowsAsSeller Escrow[] @relation("SellerEscrows")
+  disputesOpened  Dispute[] @relation("DisputeOpener")
+  evidenceUploaded Evidence[]
+  notifications   Notification[]
+  transactions    Transaction[]
+  statusChanges   EscrowStatusHistory[]
+  notificationPreference NotificationPreference?
+  adminAuditLogs  AdminAuditLog[] @relation("AdminAuditActor")
+
+  @@map("users")
+}
+
+model AdminAuditLog {
+  id         String   @id @default(cuid())
+  actorId    String?
+  actor      User?    @relation("AdminAuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+  action     String
+  targetType String?
+  targetId   String?
+  ipAddress  String?
+  userAgent  String?
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  @@index([actorId])
+  @@index([action])
+  @@index([createdAt])
+  @@map("admin_audit_logs")
+}
+
+model NotificationPreference {
+  id            String   @id @default(cuid())
+  userId        String   @unique
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  inAppEnabled  Boolean  @default(true)
+  emailEnabled  Boolean  @default(true)
+  smsEnabled    Boolean  @default(false)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@map("notification_preferences")
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@map("accounts")
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("sessions")
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+  @@map("verification_tokens")
+}
+
+// ============================================================
+// ESCROW CORE
+// ============================================================
+
+enum EscrowStatus {
+  CREATED
+  AWAITING_PAYMENT
+  FUNDED
+  DELIVERED
+  COMPLETED
+  DISPUTED
+  RESOLVED_RELEASE
+  RESOLVED_REFUND
+  SETTLED
+  REFUNDED
+  EXPIRED
+  CANCELLED
+}
+
+enum EscrowCategory {
+  PRODUCT
+  SERVICE
+  VEHICLE
+  PROPERTY
+  DIGITAL_GOODS
+  OTHER
+}
+
+model Escrow {
+  id              String         @id @default(cuid())
+  title           String
+  description     String?        @db.Text
+  amount          BigInt         // stored in kobo (smallest currency unit)
+  currency        String         @default("NGN")
+  fee             BigInt         @default(0)
+  status          EscrowStatus   @default(CREATED)
+  category        EscrowCategory @default(PRODUCT)
+
+  buyerId         String
+  sellerId        String
+  buyer           User           @relation("BuyerEscrows", fields: [buyerId], references: [id])
+  seller          User           @relation("SellerEscrows", fields: [sellerId], references: [id])
+
+  paymentReference String?       @unique
+  paymentUrl       String?
+  paymentMethod    String?
+  
+  deliveryDeadline DateTime?
+  inspectionPeriod Int            @default(3) // days buyer has to confirm after delivery
+  autoRelease      Boolean        @default(true) // auto-release after inspection period
+
+  expiresAt       DateTime?
+  fundedAt        DateTime?
+  deliveredAt     DateTime?
+  completedAt     DateTime?
+  settledAt       DateTime?
+
+  metadata        Json?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  // Relations
+  statusHistory   EscrowStatusHistory[]
+  transactions    Transaction[]
+  disputes        Dispute[]
+
+  @@index([buyerId])
+  @@index([sellerId])
+  @@index([status])
+  @@map("escrows")
+}
+
+model EscrowStatusHistory {
+  id          String       @id @default(cuid())
+  escrowId    String
+  escrow      Escrow       @relation(fields: [escrowId], references: [id])
+  fromStatus  EscrowStatus
+  toStatus    EscrowStatus
+  changedById String
+  changedBy   User         @relation(fields: [changedById], references: [id])
+  reason      String?
+  metadata    Json?
+  createdAt   DateTime     @default(now())
+
+  @@index([escrowId])
+  @@map("escrow_status_history")
+}
+
+// ============================================================
+// FINANCIAL — TRANSACTIONS
+// ============================================================
+
+enum TransactionType {
+  FUNDING
+  RELEASE
+  REFUND
+  FEE
+  PAYOUT
+  REVERSAL
+}
+
+enum TransactionStatus {
+  PENDING
+  COMPLETED
+  FAILED
+  REVERSED
+}
+
+model Transaction {
+  id              String            @id @default(cuid())
+  escrowId        String?
+  escrow          Escrow?           @relation(fields: [escrowId], references: [id])
+  userId          String
+  user            User              @relation(fields: [userId], references: [id])
+  type            TransactionType
+  status          TransactionStatus @default(PENDING)
+  amount          BigInt
+  currency        String            @default("NGN")
+  reference       String            @unique
+  externalRef     String?           // payment provider reference
+  description     String?
+  metadata        Json?
+  reversalOf      String?           // reference to reversed transaction
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  @@index([escrowId])
+  @@index([userId])
+  @@index([reference])
+  @@map("transactions")
+}
+
+// ============================================================
+// DISPUTES
+// ============================================================
+
+enum DisputeReason {
+  NON_DELIVERY
+  NOT_AS_DESCRIBED
+  DAMAGED
+  FRAUD
+  CHARGEBACK
+  OTHER
+}
+
+enum DisputeStatus {
+  OPEN
+  UNDER_REVIEW
+  EVIDENCE_REQUESTED
+  RESOLVED_BUYER
+  RESOLVED_SELLER
+  ESCALATED
+  CLOSED
+}
+
+model Dispute {
+  id            String        @id @default(cuid())
+  escrowId      String
+  escrow        Escrow        @relation(fields: [escrowId], references: [id])
+  openedById    String
+  openedBy      User          @relation("DisputeOpener", fields: [openedById], references: [id])
+  reason        DisputeReason
+  description   String        @db.Text
+  status        DisputeStatus @default(OPEN)
+  adminDecision String?
+  adminNotes    String?       @db.Text
+  resolvedAt    DateTime?
+  metadata      Json?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  // Relations
+  evidence      Evidence[]
+
+  @@index([escrowId])
+  @@map("disputes")
+}
+
+model Evidence {
+  id          String   @id @default(cuid())
+  disputeId   String
+  dispute     Dispute  @relation(fields: [disputeId], references: [id])
+  uploadedById String
+  uploadedBy  User     @relation(fields: [uploadedById], references: [id])
+  fileUrl     String
+  fileHash    String?
+  fileType    String
+  fileName    String
+  description String?
+  createdAt   DateTime @default(now())
+
+  @@index([disputeId])
+  @@map("evidence")
+}
+
+// ============================================================
+// NOTIFICATIONS
+// ============================================================
+
+enum NotificationType {
+  ESCROW_CREATED
+  ESCROW_FUNDED
+  ESCROW_DELIVERED
+  ESCROW_COMPLETED
+  ESCROW_EXPIRED
+  DISPUTE_OPENED
+  DISPUTE_RESOLVED
+  PAYOUT_SENT
+  KYC_APPROVED
+  KYC_REJECTED
+  SYSTEM
+}
+
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String
+  user      User             @relation(fields: [userId], references: [id])
+  type      NotificationType
+  title     String
+  message   String
+  read      Boolean          @default(false)
+  link      String?
+  metadata  Json?
+  createdAt DateTime         @default(now())
+
+  @@index([userId])
+  @@index([read])
+  @@map("notifications")
+}
+
+model IdempotencyRequest {
+  id             String   @id @default(cuid())
+  actorId        String
+  scope          String
+  key            String
+  requestHash    String
+  responseStatus Int?
+  responseBody   Json?
+  completedAt    DateTime?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([actorId, scope, key])
+  @@index([createdAt])
+  @@map("idempotency_requests")
+}

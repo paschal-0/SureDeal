@@ -1,0 +1,17 @@
+import { LoginClient } from "./login-client";
+
+export default async function LoginPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ registered?: string; verified?: string; reset?: string }>;
+}) {
+  const params = await searchParams;
+
+  return (
+    <LoginClient
+      registered={params.registered === "true"}
+      verified={params.verified === "true"}
+      passwordReset={params.reset === "true"}
+    />
+  );
+}

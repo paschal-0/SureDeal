@@ -1,0 +1,88 @@
+import { NextRequest, NextResponse } from "next/server";
+import { auth } from "@/lib/auth";
+import { db } from "@/lib/db";
+import { initiateEscrowRefund } from "@/lib/escrow-engine";
+import { runIdempotentJson } from "@/lib/idempotency";
+import { consumeRateLimit, getRequestIp } from "@/lib/rate-limit";
+
+export async function POST(
+  req: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  try {
+    const session = await auth();
+    if (!session?.user?.id) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const { id } = await params;
+    const ip = getRequestIp(req.headers);
+    const rateLimit = consumeRateLimit({
+      key: `escrow:refund:${session.user.id}:${id}:${ip}`,
+      limit: 20,
+      windowMs: 10 * 60 * 1000,
+    });
+    if (!rateLimit.allowed) {
+      return NextResponse.json(
+        { error: "Too many refund attempts. Please try again later." },
+        {
+          status: 429,
+          headers: {
+            "retry-after": Math.ceil(rateLimit.retryAfterMs / 1000).toString(),
+          },
+        }
+      );
+    }
+
+    return runIdempotentJson<Record<string, unknown>>({
+      key: req.headers.get("idempotency-key"),
+      actorId: session.user.id,
+      scope: `escrow:refund:${id}`,
+      fingerprint: { escrowId: id },
+      execute: async () => {
+        const escrow = await db.escrow.findUnique({
+          where: { id },
+          select: { id: true, buyerId: true },
+        });
+
+        if (!escrow) {
+          return { status: 404, body: { error: "Escrow not found" } };
+        }
+
+        const isAdmin = session.user.role === "ADMIN";
+        const isBuyer = escrow.buyerId === session.user.id;
+        if (!isAdmin && !isBuyer) {
+          return {
+            status: 403,
+            body: { error: "Only the buyer or an admin can trigger a refund" },
+          };
+        }
+
+        const result = await initiateEscrowRefund({
+          escrowId: id,
+          initiatedById: session.user.id,
+          reason: "Manual refund trigger",
+        });
+
+        return {
+          status: 200,
+          body: {
+            message: result.initiated
+              ? "Refund initiated"
+              : "No new refund initiated",
+            result,
+          },
+        };
+      },
+    });
+  } catch (error) {
+    if (error instanceof Error) {
+      return NextResponse.json({ error: error.message }, { status: 400 });
+    }
+    console.error("Refund escrow error:", error);
+    return NextResponse.json(
+      { error: "Internal server error" },
+      { status: 500 }
+    );
+  }
+}
