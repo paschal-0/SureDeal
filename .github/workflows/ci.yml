@@ -9,6 +9,13 @@ on:
 jobs:
   quality:
     runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/suredeal?schema=public
+      DIRECT_URL: postgresql://postgres:postgres@127.0.0.1:5432/suredeal?schema=public
+      NEXTAUTH_URL: http://localhost:3000
+      NEXTAUTH_SECRET: ci-nextauth-secret
+      NEXT_PUBLIC_APP_URL: http://localhost:3000
+      PAYSTACK_SECRET_KEY: sk_test_ci_key
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -21,6 +28,9 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Generate Prisma Client
+        run: npx prisma generate
 
       - name: Lint
         run: npm run lint
@@ -50,7 +60,12 @@ jobs:
           --health-retries 5
     env:
       DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/suredeal?schema=public
+      DIRECT_URL: postgresql://postgres:postgres@127.0.0.1:5432/suredeal?schema=public
       E2E_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/suredeal?schema=public
+      NEXTAUTH_URL: http://localhost:3000
+      NEXTAUTH_SECRET: ci-nextauth-secret
+      NEXT_PUBLIC_APP_URL: http://localhost:3000
+      PAYSTACK_SECRET_KEY: sk_test_ci_key
       RUN_AUTH_E2E: "1"
     steps:
       - name: Checkout
@@ -67,6 +82,9 @@ jobs:
 
       - name: Install Playwright browser
         run: npx playwright install --with-deps chromium
+
+      - name: Generate Prisma Client
+        run: npx prisma generate
 
       - name: Apply migrations
         run: npx prisma migrate deploy

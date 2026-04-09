@@ -126,8 +126,18 @@ export async function runIdempotentJson<TBody>(
       },
     });
   } catch (error) {
+    const prismaKnownRequestErrorCtor =
+      (Prisma as unknown as { PrismaClientKnownRequestError?: unknown })
+        ?.PrismaClientKnownRequestError;
+    const isKnownRequestErrorCtor =
+      typeof prismaKnownRequestErrorCtor === "function";
+
     const duplicateKey =
-      (error instanceof Prisma.PrismaClientKnownRequestError &&
+      (isKnownRequestErrorCtor &&
+        error instanceof
+          (prismaKnownRequestErrorCtor as new (...args: never[]) => {
+            code?: string;
+          }) &&
         error.code === "P2002") ||
       (typeof error === "object" &&
         error !== null &&
