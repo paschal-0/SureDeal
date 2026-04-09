@@ -6,6 +6,7 @@ import { resolveDisputeSchema } from "@/lib/validations";
 import { writeAdminAuditLog } from "@/lib/audit-log";
 import { logger } from "@/lib/logger";
 import { consumeRateLimit, getRequestIp } from "@/lib/rate-limit";
+import { hasAdminPermission } from "@/lib/rbac";
 
 export async function POST(
   req: NextRequest,
@@ -17,13 +18,13 @@ export async function POST(
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    if (session.user.role !== "ADMIN") {
+    if (!hasAdminPermission(session.user.role, "DISPUTE_MANAGE")) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
     const { id } = await params;
     const ip = getRequestIp(req.headers);
-    const rateLimit = consumeRateLimit({
+    const rateLimit = await consumeRateLimit({
       key: `admin:dispute:resolve:${session.user.id}:${ip}`,
       limit: 30,
       windowMs: 15 * 60 * 1000,
@@ -46,7 +47,7 @@ export async function POST(
       disputeId: id,
     });
 
-    return runIdempotentJson<Record<string, unknown>>({
+    return await runIdempotentJson<Record<string, unknown>>({
       key: req.headers.get("idempotency-key"),
       actorId: session.user.id,
       scope: `admin:dispute:resolve:${id}`,
@@ -103,3 +104,4 @@ export async function POST(
     );
   }
 }
+

@@ -15,7 +15,7 @@ export async function sendEmail(params: {
       subject: params.subject,
       previewText: params.text.slice(0, 160),
     });
-    return;
+    return false;
   }
 
   const response = await fetch("https://api.resend.com/emails", {
@@ -37,4 +37,6 @@ export async function sendEmail(params: {
     const payload = await response.text();
     throw new Error(`Resend API error: ${response.status} ${payload}`);
   }
+
+  return true;
 }

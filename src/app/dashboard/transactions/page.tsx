@@ -1,91 +1,134 @@
 import Link from "next/link";
-import { Prisma, TransactionStatus, TransactionType } from "@prisma/client";
-import { ArrowLeft, Download, Receipt, SearchX } from "lucide-react";
 import { redirect } from "next/navigation";
+import { Prisma, TransactionStatus, TransactionType } from "@prisma/client";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { hasAdminPermission } from "@/lib/rbac";
 import { formatCurrency } from "@/lib/utils";
+import { EmptyStateCard } from "@/app/_components/empty-states";
+import {
+  ArrowDown,
+  ArrowUp,
+  Banknote,
+  Bell,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  Handshake,
+  Home,
+  Menu,
+  Search,
+  Settings,
+  Wallet,
+} from "lucide-react";
 
 const PAGE_SIZE = 20;
 
-const TYPE_FILTERS: Array<{ label: string; value: "ALL" | TransactionType }> = [
-  { label: "All Types", value: "ALL" },
-  { label: "Funding", value: "FUNDING" },
-  { label: "Payout", value: "PAYOUT" },
-  { label: "Refund", value: "REFUND" },
-  { label: "Release", value: "RELEASE" },
-  { label: "Fee", value: "FEE" },
-  { label: "Reversal", value: "REVERSAL" },
+type FlowFilter = "all" | "credit" | "debit" | "refund";
+
+const CREDIT_TYPES: TransactionType[] = [TransactionType.RELEASE, TransactionType.REFUND];
+const DEBIT_TYPES: TransactionType[] = [
+  TransactionType.FUNDING,
+  TransactionType.FEE,
+  TransactionType.PAYOUT,
+  TransactionType.REVERSAL,
 ];
 
 const STATUS_FILTERS: Array<{ label: string; value: "ALL" | TransactionStatus }> = [
   { label: "All Statuses", value: "ALL" },
-  { label: "Pending", value: "PENDING" },
-  { label: "Completed", value: "COMPLETED" },
-  { label: "Failed", value: "FAILED" },
-  { label: "Reversed", value: "REVERSED" },
+  { label: "Completed", value: TransactionStatus.COMPLETED },
+  { label: "Pending", value: TransactionStatus.PENDING },
+  { label: "Flagged", value: TransactionStatus.FAILED },
+  { label: "Reversed", value: TransactionStatus.REVERSED },
 ];
-
-const TYPE_COLORS: Record<TransactionType, string> = {
-  FUNDING: "bg-blue-100 text-blue-700",
-  RELEASE: "bg-green-100 text-green-700",
-  REFUND: "bg-orange-100 text-orange-700",
-  FEE: "bg-purple-100 text-purple-700",
-  PAYOUT: "bg-emerald-100 text-emerald-700",
-  REVERSAL: "bg-gray-100 text-gray-700",
-};
-
-const STATUS_COLORS: Record<TransactionStatus, string> = {
-  PENDING: "bg-yellow-100 text-yellow-700",
-  COMPLETED: "bg-emerald-100 text-emerald-700",
-  FAILED: "bg-red-100 text-red-700",
-  REVERSED: "bg-gray-100 text-gray-700",
-};
-
-function formatType(type: TransactionType) {
-  return type.replaceAll("_", " ");
-}
 
 function parseDateFilter(value: string | undefined, endOfDay: boolean) {
   if (!value) return undefined;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
 
-  const parsed = new Date(
-    endOfDay ? `${value}T23:59:59.999Z` : `${value}T00:00:00.000Z`
-  );
+  const parsed = new Date(endOfDay ? `${value}T23:59:59.999Z` : `${value}T00:00:00.000Z`);
   if (Number.isNaN(parsed.getTime())) return null;
   return parsed;
 }
 
+function getFlowFilter(flow?: string): FlowFilter {
+  if (flow === "credit" || flow === "debit" || flow === "refund") return flow;
+  return "all";
+}
+
 function buildFilterHref(params: {
   page?: number;
-  type?: "ALL" | TransactionType;
+  flow?: FlowFilter;
+  type?: TransactionType;
   status?: "ALL" | TransactionStatus;
   from?: string;
   to?: string;
+  escrowId?: string;
+  q?: string;
 }) {
   const query = new URLSearchParams();
 
-  if (params.page && params.page > 1) {
-    query.set("page", params.page.toString());
-  }
-  if (params.type && params.type !== "ALL") {
-    query.set("type", params.type);
-  }
-  if (params.status && params.status !== "ALL") {
-    query.set("status", params.status);
-  }
-  if (params.from) {
-    query.set("from", params.from);
-  }
-  if (params.to) {
-    query.set("to", params.to);
-  }
+  if (params.page && params.page > 1) query.set("page", String(params.page));
+  if (params.flow && params.flow !== "all") query.set("flow", params.flow);
+  if (params.type) query.set("type", params.type);
+  if (params.status && params.status !== "ALL") query.set("status", params.status);
+  if (params.from) query.set("from", params.from);
+  if (params.to) query.set("to", params.to);
+  if (params.escrowId) query.set("escrowId", params.escrowId);
+  if (params.q?.trim()) query.set("q", params.q.trim());
 
   const queryString = query.toString();
-  return queryString
-    ? `/dashboard/transactions?${queryString}`
-    : "/dashboard/transactions";
+  return queryString ? `/dashboard/transactions?${queryString}` : "/dashboard/transactions";
+}
+
+function movementInfo(type: TransactionType) {
+  if (type === TransactionType.REFUND) {
+    return {
+      label: "Refund",
+      icon: <Wallet className="h-4 w-4" />,
+      iconColor: "text-[#006C52]",
+      amountColor: "text-[#006C52]",
+      signed: "+",
+    };
+  }
+  if (CREDIT_TYPES.includes(type)) {
+    return {
+      label: "Credit",
+      icon: <ArrowDown className="h-4 w-4" />,
+      iconColor: "text-[#007431]",
+      amountColor: "text-[#007431]",
+      signed: "+",
+    };
+  }
+  if (type === TransactionType.PAYOUT) {
+    return {
+      label: "Payout",
+      icon: <Banknote className="h-4 w-4" />,
+      iconColor: "text-[#006E2D]",
+      amountColor: "text-[#191C18] dark:text-[#EFF2EB]",
+      signed: "-",
+    };
+  }
+  return {
+    label: "Debit",
+    icon: <ArrowUp className="h-4 w-4" />,
+    iconColor: "text-[#BA1A1A]",
+    amountColor: "text-[#BA1A1A]",
+    signed: "-",
+  };
+}
+
+function statusPill(status: TransactionStatus) {
+  if (status === TransactionStatus.COMPLETED) return "bg-[#85FB9A] text-[#007431]";
+  if (status === TransactionStatus.PENDING) return "bg-[#E7E9E2] dark:bg-[#171F3D] text-[#444935] dark:text-[#9EA8CC]";
+  if (status === TransactionStatus.FAILED) return "bg-[#FFDAD6] text-[#93000A]";
+  return "bg-[#FFE8C2] text-[#9A4D00]";
+}
+
+function statusLabel(status: TransactionStatus) {
+  if (status === TransactionStatus.FAILED) return "Flagged";
+  return status;
 }
 
 export default async function TransactionsPage({
@@ -93,26 +136,33 @@ export default async function TransactionsPage({
 }: {
   searchParams: Promise<{
     page?: string;
+    flow?: string;
     type?: string;
     status?: string;
     from?: string;
     to?: string;
+    escrowId?: string;
+    q?: string;
   }>;
 }) {
   const session = await auth();
-  if (!session?.user?.id) redirect("/auth/login");
+  if (!session?.user?.id) redirect("/session-expired");
 
-  const isAdmin = session.user.role === "ADMIN";
+  const isAdmin = hasAdminPermission(session.user.role, "TRANSACTION_GLOBAL_READ");
   const params = await searchParams;
-  const page = Math.max(1, Number.parseInt(params.page || "1", 10));
+  const pageValue = Number.parseInt(params.page || "1", 10);
+  const page = Number.isFinite(pageValue) && pageValue > 0 ? pageValue : 1;
+  const flowFilter = getFlowFilter(params.flow);
+  const q = (params.q || "").trim().slice(0, 80);
+  const rawEscrowId = params.escrowId?.trim() || "";
 
   const typeFilter =
     params.type && Object.values(TransactionType).includes(params.type as TransactionType)
       ? (params.type as TransactionType)
       : undefined;
+
   const statusFilter =
-    params.status &&
-    Object.values(TransactionStatus).includes(params.status as TransactionStatus)
+    params.status && Object.values(TransactionStatus).includes(params.status as TransactionStatus)
       ? (params.status as TransactionStatus)
       : undefined;
 
@@ -125,342 +175,577 @@ export default async function TransactionsPage({
     (Boolean(params.to) && !toDate) ||
     Boolean(fromDate && toDate && fromDate > toDate);
 
-  const where: Prisma.TransactionWhereInput = {
-    ...(typeFilter ? { type: typeFilter } : {}),
-    ...(statusFilter ? { status: statusFilter } : {}),
-    ...(!hasInvalidDate && (fromDate || toDate)
+  const selectedEscrow = rawEscrowId
+    ? await db.escrow.findFirst({
+        where: {
+          id: rawEscrowId,
+          ...(isAdmin ? {} : { OR: [{ buyerId: session.user.id }, { sellerId: session.user.id }] }),
+        },
+        select: { id: true, title: true },
+      })
+    : null;
+
+  const escrowIdFilter = selectedEscrow?.id;
+  const hasInvalidEscrowFilter = Boolean(rawEscrowId && !selectedEscrow);
+  const hasActiveFilters =
+    flowFilter !== "all" ||
+    Boolean(typeFilter) ||
+    Boolean(statusFilter) ||
+    Boolean(from) ||
+    Boolean(to) ||
+    Boolean(rawEscrowId) ||
+    Boolean(q);
+
+  const flowTypeConstraint: Prisma.TransactionWhereInput =
+    flowFilter === "credit"
+      ? { type: { in: CREDIT_TYPES } }
+      : flowFilter === "debit"
+        ? { type: { in: DEBIT_TYPES } }
+        : flowFilter === "refund"
+          ? { type: TransactionType.REFUND }
+          : {};
+
+  const whereClauses: Prisma.TransactionWhereInput[] = [
+    isAdmin ? {} : { userId: session.user.id },
+    flowTypeConstraint,
+    typeFilter ? { type: typeFilter } : {},
+    statusFilter ? { status: statusFilter } : {},
+    escrowIdFilter ? { escrowId: escrowIdFilter } : {},
+    !hasInvalidDate && (fromDate || toDate)
       ? {
           createdAt: {
             ...(fromDate ? { gte: fromDate } : {}),
             ...(toDate ? { lte: toDate } : {}),
           },
         }
-      : {}),
-    ...(isAdmin ? {} : { userId: session.user.id }),
+      : {},
+    q
+      ? {
+          OR: [
+            { reference: { contains: q, mode: "insensitive" } },
+            { externalRef: { contains: q, mode: "insensitive" } },
+            { description: { contains: q, mode: "insensitive" } },
+          ],
+        }
+      : {},
+  ];
+
+  const where: Prisma.TransactionWhereInput = {
+    AND: whereClauses,
   };
 
   const skip = (page - 1) * PAGE_SIZE;
 
-  const [transactions, total, completedSum, pendingCount, failedCount] =
-    await Promise.all([
-      db.transaction.findMany({
-        where,
-        include: {
-          escrow: {
-            select: {
-              id: true,
-              title: true,
-            },
-          },
-          user: {
-            select: {
-              id: true,
-              name: true,
-              email: true,
-            },
-          },
-        },
-        orderBy: { createdAt: "desc" },
-        skip,
-        take: PAGE_SIZE,
-      }),
-      db.transaction.count({ where }),
-      db.transaction.aggregate({
-        where: { ...where, status: "COMPLETED" },
-        _sum: { amount: true },
-      }),
-      db.transaction.count({
-        where: { ...where, status: "PENDING" },
-      }),
-      db.transaction.count({
-        where: { ...where, status: "FAILED" },
-      }),
-    ]);
+  const [
+    transactions,
+    total,
+    completedCredit,
+    completedDebit,
+    pendingCount,
+    failedCount,
+    completedCount,
+  ] = await Promise.all([
+    db.transaction.findMany({
+      where,
+      include: {
+        escrow: { select: { id: true, title: true } },
+        user: { select: { id: true, name: true, email: true } },
+      },
+      orderBy: { createdAt: "desc" },
+      skip,
+      take: PAGE_SIZE,
+    }),
+    db.transaction.count({ where }),
+    db.transaction.aggregate({
+      where: { ...where, status: TransactionStatus.COMPLETED, type: { in: CREDIT_TYPES } },
+      _sum: { amount: true },
+    }),
+    db.transaction.aggregate({
+      where: { ...where, status: TransactionStatus.COMPLETED, type: { in: DEBIT_TYPES } },
+      _sum: { amount: true },
+    }),
+    db.transaction.count({ where: { ...where, status: TransactionStatus.PENDING } }),
+    db.transaction.count({ where: { ...where, status: TransactionStatus.FAILED } }),
+    db.transaction.count({ where: { ...where, status: TransactionStatus.COMPLETED } }),
+  ]);
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  const currentCompletedAmount = completedSum._sum.amount ?? BigInt(0);
+  const showCount = transactions.length;
+  const credit = completedCredit._sum.amount ?? BigInt(0);
+  const debit = completedDebit._sum.amount ?? BigInt(0);
+  const availableBalance = credit > debit ? credit - debit : BigInt(0);
+
   const exportHref = buildFilterHref({
-    type: typeFilter ?? "ALL",
+    flow: flowFilter,
+    ...(typeFilter ? { type: typeFilter } : {}),
     status: statusFilter ?? "ALL",
     ...(hasInvalidDate ? {} : { from, to }),
+    ...(escrowIdFilter ? { escrowId: escrowIdFilter } : {}),
+    q,
   }).replace("/dashboard/transactions", "/api/transactions/export");
 
+  const pageNumbers = Array.from({ length: Math.min(totalPages, 3) }, (_, idx) => {
+    const start = Math.max(1, Math.min(totalPages - 2, page - 1));
+    return start + idx;
+  }).filter((value, idx, arr) => value >= 1 && value <= totalPages && arr.indexOf(value) === idx);
+
   return (
-    <div className="min-h-screen bg-sd-bg-dark p-6 lg:p-10">
-      <div className="max-w-6xl mx-auto">
-        <Link
-          href="/dashboard"
-          className="inline-flex items-center gap-2 text-sd-text-muted hover:text-sd-text text-sm mb-6 transition-colors"
-        >
-          <ArrowLeft className="w-4 h-4" /> Back to Dashboard
-        </Link>
-
-        <div className="mb-8">
-          <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
-            <div>
-              <h1 className="text-2xl font-bold flex items-center gap-2">
-                <Receipt className="w-6 h-6 text-sd-primary-light" />
-                Transactions
-              </h1>
-              <p className="text-sd-text-muted text-sm mt-1">
-                {isAdmin
-                  ? "Platform-wide transaction ledger view"
-                  : "Your funding, payout, and refund history"}
-              </p>
-            </div>
-            <a href={exportHref} className="btn-secondary text-sm">
-              <Download className="w-4 h-4" /> Export CSV
-            </a>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-          <div className="glass-card p-4">
-            <p className="text-sm text-sd-text-muted">Total Records</p>
-            <p className="text-xl font-bold mt-1">{total}</p>
-          </div>
-          <div className="glass-card p-4">
-            <p className="text-sm text-sd-text-muted">Completed Value</p>
-            <p className="text-xl font-bold mt-1">
-              {formatCurrency(currentCompletedAmount)}
-            </p>
-          </div>
-          <div className="glass-card p-4">
-            <p className="text-sm text-sd-text-muted">Pending</p>
-            <p className="text-xl font-bold mt-1">{pendingCount}</p>
-          </div>
-          <div className="glass-card p-4">
-            <p className="text-sm text-sd-text-muted">Failed</p>
-            <p className="text-xl font-bold mt-1">{failedCount}</p>
-          </div>
-        </div>
-
-        <div className="glass-card p-4 mb-6 space-y-4">
-          <div>
-            <p className="text-xs text-sd-text-muted mb-2">Type</p>
-            <div className="flex flex-wrap gap-2">
-              {TYPE_FILTERS.map((filter) => {
-                const active =
-                  (filter.value === "ALL" && !typeFilter) || filter.value === typeFilter;
-                return (
-                  <Link
-                    key={filter.value}
-                    href={buildFilterHref({
-                      type: filter.value,
-                      status: statusFilter ?? "ALL",
-                      ...(hasInvalidDate ? {} : { from, to }),
-                    })}
-                    className={`px-3 py-1.5 rounded-full text-xs border transition-colors ${
-                      active
-                        ? "bg-sd-primary/15 border-sd-primary/30 text-sd-primary-light"
-                        : "border-sd-border text-sd-text-muted hover:text-sd-text"
-                    }`}
-                  >
-                    {filter.label}
-                  </Link>
-                );
-              })}
-            </div>
-          </div>
-
-          <div>
-            <p className="text-xs text-sd-text-muted mb-2">Status</p>
-            <div className="flex flex-wrap gap-2">
-              {STATUS_FILTERS.map((filter) => {
-                const active =
-                  (filter.value === "ALL" && !statusFilter) ||
-                  filter.value === statusFilter;
-                return (
-                  <Link
-                    key={filter.value}
-                    href={buildFilterHref({
-                      type: typeFilter ?? "ALL",
-                      status: filter.value,
-                      ...(hasInvalidDate ? {} : { from, to }),
-                    })}
-                    className={`px-3 py-1.5 rounded-full text-xs border transition-colors ${
-                      active
-                        ? "bg-sd-primary/15 border-sd-primary/30 text-sd-primary-light"
-                        : "border-sd-border text-sd-text-muted hover:text-sd-text"
-                    }`}
-                  >
-                    {filter.label}
-                  </Link>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="pt-2 border-t border-sd-border">
-            <p className="text-xs text-sd-text-muted mb-2">Date Range</p>
-            <form method="GET" className="grid sm:grid-cols-4 gap-3 items-end">
-              <div>
-                <label className="block text-xs text-sd-text-muted mb-1">From</label>
-                <input
-                  type="date"
-                  name="from"
-                  defaultValue={from}
-                  className="input-field !py-2 !text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs text-sd-text-muted mb-1">To</label>
-                <input
-                  type="date"
-                  name="to"
-                  defaultValue={to}
-                  className="input-field !py-2 !text-sm"
-                />
-              </div>
-              {typeFilter && <input type="hidden" name="type" value={typeFilter} />}
-              {statusFilter && <input type="hidden" name="status" value={statusFilter} />}
-              <button type="submit" className="btn-primary text-sm !py-2.5 justify-center">
-                Apply Date Filter
-              </button>
+    <div className="min-h-screen bg-[#F8FAF3] dark:bg-[#050813] pb-28 text-[#191C18] dark:text-[#EFF2EB] md:pb-0">
+      <nav className="sticky top-0 z-50 border-b border-[#C4C9AF] dark:border-[#2A3550]/20 bg-[#F8FAF3] dark:bg-[#050813]/70 backdrop-blur-xl">
+        <div className="mx-auto flex w-full max-w-screen-2xl items-center justify-between px-6 py-4 md:px-8">
+          <div className="flex items-center gap-8">
+            <span className="font-headline text-4xl font-black tracking-tighter md:text-2xl">SureDeal</span>
+            <div className="hidden items-center gap-6 md:flex">
               <Link
-                href={buildFilterHref({
-                  type: typeFilter ?? "ALL",
-                  status: statusFilter ?? "ALL",
-                })}
-                className="btn-secondary text-sm !py-2.5 justify-center"
+                href="/dashboard"
+                className="font-headline text-sm font-semibold tracking-tight text-[#191C18] dark:text-[#EFF2EB]/60 transition-colors hover:text-[#006C52]"
               >
-                Clear Dates
+                Dashboard
               </Link>
+              <Link
+                href="/dashboard/escrows"
+                className="font-headline text-sm font-semibold tracking-tight text-[#191C18] dark:text-[#EFF2EB]/60 transition-colors hover:text-[#006C52]"
+              >
+                Escrows
+              </Link>
+              <Link
+                href="/dashboard/transactions"
+                className="border-b-2 border-[#C8F542] font-headline text-sm font-semibold tracking-tight text-[#006C52]"
+              >
+                Transactions
+              </Link>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-4">
+            <form method="GET" className="hidden items-center rounded-full bg-[#F2F4ED] dark:bg-[#0B1227] px-4 py-2 sm:flex">
+              <Search className="h-4 w-4 text-[#747963] dark:text-[#8B97B5]" />
+              <input
+                type="search"
+                name="q"
+                defaultValue={q}
+                placeholder="Search reference..."
+                className="ml-2 border-none bg-transparent text-sm font-medium placeholder:text-[#747963] dark:text-[#8B97B5] focus:ring-0"
+              />
+              {flowFilter !== "all" ? <input type="hidden" name="flow" value={flowFilter} /> : null}
+              {typeFilter ? <input type="hidden" name="type" value={typeFilter} /> : null}
+              {statusFilter ? <input type="hidden" name="status" value={statusFilter} /> : null}
+              {from ? <input type="hidden" name="from" value={from} /> : null}
+              {to ? <input type="hidden" name="to" value={to} /> : null}
+              {escrowIdFilter ? <input type="hidden" name="escrowId" value={escrowIdFilter} /> : null}
             </form>
-            {hasInvalidDate && (
-              <p className="text-xs text-sd-danger mt-2">
-                Invalid date filter. Use YYYY-MM-DD and ensure from is not after to.
-              </p>
-            )}
+            <Link href="/dashboard/notifications">
+              <Bell className="h-5 w-5 text-[#444935] dark:text-[#9EA8CC]" />
+            </Link>
+            <Link href="/dashboard/settings">
+              <Settings className="h-5 w-5 text-[#444935] dark:text-[#9EA8CC]" />
+            </Link>
+            <Link
+              href="/dashboard/settings"
+              className="flex h-10 w-10 items-center justify-center rounded-full bg-[#1E2430] text-sm font-bold text-white"
+            >
+              {(session.user.name?.[0] || "U").toUpperCase()}
+            </Link>
           </div>
         </div>
+      </nav>
 
-        {transactions.length === 0 ? (
-          <div className="glass-card p-12 text-center">
-            <SearchX className="w-12 h-12 text-sd-text-muted/40 mx-auto mb-4" />
-            <p className="text-lg font-semibold mb-2">No transactions found</p>
-            <p className="text-sd-text-muted text-sm">
-              Try adjusting your type, status, or date filters.
+      <main className="mx-auto max-w-screen-2xl px-6 pb-24 pt-12 md:px-8">
+        <header className="mb-12 flex flex-col gap-6 md:flex-row md:items-end md:justify-between">
+          <div className="space-y-2">
+            <h1 className="font-headline text-6xl font-black tracking-tighter md:text-5xl">
+              Transaction History
+            </h1>
+            <p className="max-w-lg text-[#444935] dark:text-[#9EA8CC]">
+              Real-time audit log of your financial movements within the SureDeal ecosystem.
             </p>
           </div>
-        ) : (
-          <div className="glass-card overflow-hidden">
-            <div className="divide-y divide-sd-border">
-              {transactions.map((transaction) => (
-                <div
-                  key={transaction.id}
-                  className="p-4 sm:p-5 flex flex-col lg:flex-row lg:items-start justify-between gap-4"
-                >
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2 mb-2">
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-xs font-medium ${
-                          TYPE_COLORS[transaction.type]
+          <a
+            href={exportHref}
+            className="inline-flex items-center gap-2 rounded-full bg-[#C8F542] px-6 py-3 text-sm font-bold text-[#566E00] transition-transform hover:scale-100 active:scale-95"
+          >
+            <Download className="h-4 w-4" />
+            Export CSV
+          </a>
+        </header>
+
+        <section className="grid grid-cols-1 items-start gap-8 md:grid-cols-4">
+          <aside className="space-y-8 md:col-span-1">
+            <div className="space-y-6 rounded-[32px] bg-[#F2F4ED] dark:bg-[#0B1227] p-6">
+              <h3 className="font-headline text-3xl font-bold md:text-lg">Filter Activity</h3>
+
+              <div className="space-y-4">
+                <label className="block text-xs font-bold uppercase tracking-[0.2em] text-[#444935] dark:text-[#9EA8CC]">
+                  Transaction Type
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  {(
+                    [
+                      { label: "All", value: "all" },
+                      { label: "Credit", value: "credit" },
+                      { label: "Debit", value: "debit" },
+                      { label: "Refund", value: "refund" },
+                    ] as const
+                  ).map((item) => {
+                    const active = flowFilter === item.value;
+                    return (
+                      <Link
+                        key={item.value}
+                        href={buildFilterHref({
+                          flow: item.value,
+                          ...(typeFilter ? { type: typeFilter } : {}),
+                          status: statusFilter ?? "ALL",
+                          ...(hasInvalidDate ? {} : { from, to }),
+                          ...(escrowIdFilter ? { escrowId: escrowIdFilter } : {}),
+                          q,
+                        })}
+                        className={`rounded-full px-4 py-2 text-xs font-bold transition-colors ${
+                          active
+                            ? "bg-[#C8F542] text-[#566E00]"
+                            : "bg-white dark:bg-[#111A42] text-[#191C18] dark:text-[#EFF2EB] hover:bg-[#FFFFFF]"
                         }`}
                       >
-                        {formatType(transaction.type)}
-                      </span>
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-xs font-medium ${
-                          STATUS_COLORS[transaction.status]
-                        }`}
-                      >
-                        {transaction.status}
-                      </span>
-                    </div>
+                        {item.label}
+                      </Link>
+                    );
+                  })}
+                </div>
+              </div>
 
-                    <p className="font-semibold text-sm">
-                      {transaction.escrow ? (
-                        <Link
-                          href={`/dashboard/escrows/${transaction.escrow.id}`}
-                          className="hover:underline"
-                        >
-                          {transaction.escrow.title}
-                        </Link>
-                      ) : (
-                        "Standalone transaction"
-                      )}
-                    </p>
-                    <p className="text-xs text-sd-text-muted mt-1 break-all">
-                      Ref: {transaction.reference}
-                    </p>
-                    {transaction.externalRef && (
-                      <p className="text-xs text-sd-text-muted mt-1 break-all">
-                        Provider Ref: {transaction.externalRef}
-                      </p>
-                    )}
-                    {transaction.description && (
-                      <p className="text-sm text-sd-text-muted mt-2">
-                        {transaction.description}
-                      </p>
-                    )}
-                    {isAdmin && (
-                      <p className="text-xs text-sd-text-muted mt-2">
-                        User: {transaction.user.name || transaction.user.email} (
-                        {transaction.user.email})
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="lg:text-right">
-                    <p className="font-semibold">{formatCurrency(transaction.amount)}</p>
-                    <p className="text-xs text-sd-text-muted mt-1">{transaction.currency}</p>
-                    <p className="text-xs text-sd-text-muted mt-2">
-                      {new Intl.DateTimeFormat("en-NG", {
-                        dateStyle: "medium",
-                        timeStyle: "short",
-                      }).format(transaction.createdAt)}
-                    </p>
+              <form method="GET" className="space-y-4">
+                <div className="space-y-4">
+                  <label className="block text-xs font-bold uppercase tracking-[0.2em] text-[#444935] dark:text-[#9EA8CC]">
+                    Status
+                  </label>
+                  <div className="relative">
+                    <select
+                      name="status"
+                      defaultValue={statusFilter || "ALL"}
+                      className="w-full appearance-none rounded-2xl border-none bg-white dark:bg-[#111A42] px-4 py-3 text-sm font-medium focus:ring-2 focus:ring-[#C8F542]"
+                    >
+                      {STATUS_FILTERS.map((statusOption) => (
+                        <option key={statusOption.value} value={statusOption.value}>
+                          {statusOption.label}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown className="pointer-events-none absolute right-4 top-1/2 h-4 w-4 -translate-y-1/2 text-[#747963] dark:text-[#8B97B5]" />
                   </div>
                 </div>
-              ))}
+
+                <div className="space-y-4">
+                  <label className="block text-xs font-bold uppercase tracking-[0.2em] text-[#444935] dark:text-[#9EA8CC]">
+                    Date Range
+                  </label>
+                  <div className="space-y-2">
+                    <input
+                      type="date"
+                      name="from"
+                      defaultValue={from}
+                      className="w-full rounded-2xl border-none bg-white dark:bg-[#111A42] px-4 py-3 text-sm focus:ring-2 focus:ring-[#C8F542]"
+                    />
+                    <div className="text-center text-xs text-[#747963] dark:text-[#8B97B5]/50">to</div>
+                    <input
+                      type="date"
+                      name="to"
+                      defaultValue={to}
+                      className="w-full rounded-2xl border-none bg-white dark:bg-[#111A42] px-4 py-3 text-sm focus:ring-2 focus:ring-[#C8F542]"
+                    />
+                  </div>
+                </div>
+
+                {flowFilter !== "all" ? <input type="hidden" name="flow" value={flowFilter} /> : null}
+                {typeFilter ? <input type="hidden" name="type" value={typeFilter} /> : null}
+                {escrowIdFilter ? <input type="hidden" name="escrowId" value={escrowIdFilter} /> : null}
+                {q ? <input type="hidden" name="q" value={q} /> : null}
+
+                <button
+                  type="submit"
+                  className="w-full rounded-full border-2 border-[#006C52]/10 py-3 text-sm font-bold text-[#006C52] transition-colors hover:bg-[#006C52]/5"
+                >
+                  Apply Filters
+                </button>
+              </form>
+
+              <Link
+                href="/dashboard/transactions"
+                className="block w-full rounded-full border-2 border-[#006C52]/10 py-3 text-center text-sm font-bold text-[#006C52] transition-colors hover:bg-[#006C52]/5"
+              >
+                Reset All Filters
+              </Link>
+
+              {(hasInvalidDate || hasInvalidEscrowFilter) && (
+                <p className="rounded-xl border border-[#BA1A1A]/20 bg-[#FFDAD6] p-3 text-xs text-[#93000A]">
+                  One or more filters are invalid. Reset filters to continue.
+                </p>
+              )}
+
+              {typeFilter ? (
+                <p className="text-xs text-[#747963] dark:text-[#8B97B5]">
+                  Advanced type filter active: <span className="font-bold">{typeFilter}</span>
+                </p>
+              ) : null}
             </div>
-          </div>
-        )}
 
-        <div className="mt-6 flex items-center justify-between text-sm">
-          <p className="text-sd-text-muted">
-            Page {page} of {totalPages}
-          </p>
-          <div className="flex items-center gap-2">
-            {page > 1 ? (
-              <Link
-                href={buildFilterHref({
-                  page: page - 1,
-                  type: typeFilter ?? "ALL",
-                  status: statusFilter ?? "ALL",
-                  ...(hasInvalidDate ? {} : { from, to }),
-                })}
-                className="px-3 py-1.5 rounded-md border border-sd-border text-sd-text-muted hover:text-sd-text"
-              >
-                Previous
-              </Link>
+            <div className="relative overflow-hidden rounded-[32px] bg-gradient-to-br from-[#C8F542] to-[#E7F9A2] p-6">
+              <div className="pointer-events-none absolute right-4 top-4 opacity-15">
+                <Wallet className="h-16 w-16" />
+              </div>
+              <div className="relative z-10">
+                <p className="font-label text-xs font-bold uppercase tracking-[0.2em] text-[#566E00]/75">
+                  Available Balance
+                </p>
+                <h4 className="mt-1 font-mono text-5xl font-bold text-[#566E00] md:text-3xl">
+                  {formatCurrency(availableBalance)}
+                </h4>
+                <div className="mt-4 flex items-center gap-2">
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-[#566E00]/10">
+                    <div className="h-full w-3/4 rounded-full bg-[#566E00]" />
+                  </div>
+                  <span className="text-xs font-bold text-[#566E00]">75%</span>
+                </div>
+              </div>
+            </div>
+          </aside>
+
+          <div className="md:col-span-3">
+            {transactions.length === 0 ? (
+              <EmptyStateCard
+                variant="no-results"
+                title="No records found"
+                description="We couldn&apos;t find any transactions for the selected criteria. Try adjusting your filters or selecting a different date range."
+                primaryAction={{
+                  label: hasActiveFilters ? "Clear Filters" : "Refresh",
+                  href: "/dashboard/transactions",
+                }}
+                secondaryAction={{
+                  label: "View Documentation",
+                  href: "/dashboard/settings",
+                }}
+                helperText="Institutional records prior to 2022 are archived in the"
+                helperLink={{ label: "Legacy Vault.", href: "/dashboard/escrows" }}
+              />
             ) : (
-              <span className="px-3 py-1.5 rounded-md border border-sd-border text-sd-text-muted/60">
-                Previous
-              </span>
+              <div className="overflow-hidden rounded-[32px] bg-white dark:bg-[#111A42] shadow-[0_10px_40px_rgba(25,28,24,0.03)]">
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse">
+                    <thead>
+                      <tr className="sticky top-0 bg-[#F2F4ED] dark:bg-[#0B1227]/50 backdrop-blur-md">
+                        <th className="px-6 py-5 text-left font-label text-xs font-bold uppercase tracking-[0.2em] text-[#444935] dark:text-[#9EA8CC]">
+                          Date
+                        </th>
+                        <th className="px-6 py-5 text-left font-label text-xs font-bold uppercase tracking-[0.2em] text-[#444935] dark:text-[#9EA8CC]">
+                          Type
+                        </th>
+                        <th className="px-6 py-5 text-left font-label text-xs font-bold uppercase tracking-[0.2em] text-[#444935] dark:text-[#9EA8CC]">
+                          Reference
+                        </th>
+                        <th className="px-6 py-5 text-left font-label text-xs font-bold uppercase tracking-[0.2em] text-[#444935] dark:text-[#9EA8CC]">
+                          Amount
+                        </th>
+                        <th className="px-6 py-5 text-left font-label text-xs font-bold uppercase tracking-[0.2em] text-[#444935] dark:text-[#9EA8CC]">
+                          Status
+                        </th>
+                        <th className="px-6 py-5 text-right font-label text-xs font-bold uppercase tracking-[0.2em] text-[#444935] dark:text-[#9EA8CC]">
+                          Escrow ID
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#C4C9AF]/20">
+                      {transactions.map((transaction) => {
+                        const move = movementInfo(transaction.type);
+                        const date = new Intl.DateTimeFormat("en-US", {
+                          month: "short",
+                          day: "numeric",
+                          year: "numeric",
+                        }).format(transaction.createdAt);
+                        const time = new Intl.DateTimeFormat("en-US", {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                          hour12: false,
+                        }).format(transaction.createdAt);
+
+                        return (
+                          <tr
+                            key={transaction.id}
+                            className="group cursor-pointer transition-colors hover:bg-[#F2F4ED] dark:bg-[#0B1227]/30"
+                          >
+                            <td className="px-6 py-5">
+                              <div className="flex flex-col">
+                                <span className="text-3xl font-bold text-[#191C18] dark:text-[#EFF2EB] md:text-sm">{date}</span>
+                                <span className="text-[10px] uppercase text-[#747963] dark:text-[#8B97B5]/70">{time}</span>
+                              </div>
+                            </td>
+                            <td className="px-6 py-5">
+                              <div className="flex items-center gap-2">
+                                <span className={move.iconColor}>{move.icon}</span>
+                                <span className="text-xs font-bold text-[#191C18] dark:text-[#EFF2EB]">{move.label}</span>
+                              </div>
+                            </td>
+                            <td className="px-6 py-5">
+                              <span className="text-sm font-medium text-[#444935] dark:text-[#9EA8CC] group-hover:text-[#191C18] dark:text-[#EFF2EB]">
+                                {transaction.description || transaction.reference}
+                              </span>
+                            </td>
+                            <td className="px-6 py-5">
+                              <span className={`font-mono text-sm font-bold ${move.amountColor}`}>
+                                {move.signed}
+                                {formatCurrency(transaction.amount, transaction.currency).replace(/^[^\d-+]+/, "₦")}
+                              </span>
+                            </td>
+                            <td className="px-6 py-5">
+                              <span
+                                className={`rounded-full px-3 py-1 text-[10px] font-black uppercase tracking-tighter ${statusPill(
+                                  transaction.status
+                                )}`}
+                              >
+                                {statusLabel(transaction.status)}
+                              </span>
+                            </td>
+                            <td className="px-6 py-5 text-right">
+                              {transaction.escrow ? (
+                                <Link
+                                  href={`/dashboard/escrows/${transaction.escrow.id}`}
+                                  className="font-mono text-xs text-[#747963] dark:text-[#8B97B5]/70 hover:text-[#191C18] dark:text-[#EFF2EB]"
+                                >
+                                  #{transaction.escrow.id.slice(0, 10).toUpperCase()}
+                                </Link>
+                              ) : (
+                                <span className="font-mono text-xs text-[#747963] dark:text-[#8B97B5]/50">-</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="flex items-center justify-between border-t border-[#C4C9AF] dark:border-[#2A3550]/20 bg-[#F2F4ED] dark:bg-[#0B1227]/20 px-6 py-6">
+                  <span className="text-xs font-medium text-[#747963] dark:text-[#8B97B5]">
+                    Showing {showCount} of {total} transactions
+                  </span>
+                  <div className="flex items-center gap-2">
+                    {page > 1 ? (
+                      <Link
+                        href={buildFilterHref({
+                          page: page - 1,
+                          flow: flowFilter,
+                          ...(typeFilter ? { type: typeFilter } : {}),
+                          status: statusFilter ?? "ALL",
+                          ...(hasInvalidDate ? {} : { from, to }),
+                          ...(escrowIdFilter ? { escrowId: escrowIdFilter } : {}),
+                          q,
+                        })}
+                        className="rounded-full p-2 transition-colors hover:bg-[#E7E9E2] dark:bg-[#171F3D]"
+                      >
+                        <ChevronLeft className="h-5 w-5" />
+                      </Link>
+                    ) : (
+                      <span className="rounded-full p-2 text-[#A6AA9A]">
+                        <ChevronLeft className="h-5 w-5" />
+                      </span>
+                    )}
+
+                    {pageNumbers.map((pageNum) => (
+                      <Link
+                        key={pageNum}
+                        href={buildFilterHref({
+                          page: pageNum,
+                          flow: flowFilter,
+                          ...(typeFilter ? { type: typeFilter } : {}),
+                          status: statusFilter ?? "ALL",
+                          ...(hasInvalidDate ? {} : { from, to }),
+                          ...(escrowIdFilter ? { escrowId: escrowIdFilter } : {}),
+                          q,
+                        })}
+                        className={`rounded-md px-3 py-1 text-xs font-bold ${
+                          pageNum === page ? "bg-[#C8F542] text-[#566E00]" : "hover:bg-[#E7E9E2] dark:bg-[#171F3D]"
+                        }`}
+                      >
+                        {pageNum}
+                      </Link>
+                    ))}
+
+                    {page < totalPages ? (
+                      <Link
+                        href={buildFilterHref({
+                          page: page + 1,
+                          flow: flowFilter,
+                          ...(typeFilter ? { type: typeFilter } : {}),
+                          status: statusFilter ?? "ALL",
+                          ...(hasInvalidDate ? {} : { from, to }),
+                          ...(escrowIdFilter ? { escrowId: escrowIdFilter } : {}),
+                          q,
+                        })}
+                        className="rounded-full p-2 transition-colors hover:bg-[#E7E9E2] dark:bg-[#171F3D]"
+                      >
+                        <ChevronRight className="h-5 w-5" />
+                      </Link>
+                    ) : (
+                      <span className="rounded-full p-2 text-[#A6AA9A]">
+                        <ChevronRight className="h-5 w-5" />
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
             )}
 
-            {page < totalPages ? (
-              <Link
-                href={buildFilterHref({
-                  page: page + 1,
-                  type: typeFilter ?? "ALL",
-                  status: statusFilter ?? "ALL",
-                  ...(hasInvalidDate ? {} : { from, to }),
-                })}
-                className="px-3 py-1.5 rounded-md border border-sd-border text-sd-text-muted hover:text-sd-text"
-              >
-                Next
-              </Link>
-            ) : (
-              <span className="px-3 py-1.5 rounded-md border border-sd-border text-sd-text-muted/60">
-                Next
-              </span>
+            {(escrowIdFilter || hasInvalidEscrowFilter || pendingCount > 0 || failedCount > 0 || completedCount === 0) && (
+              <div className="mt-4 text-xs text-[#747963] dark:text-[#8B97B5]">
+                {escrowIdFilter ? (
+                  <span>
+                    Escrow filter active:{" "}
+                    <Link href={`/dashboard/escrows/${escrowIdFilter}`} className="font-semibold text-[#006C52]">
+                      {selectedEscrow?.title || escrowIdFilter}
+                    </Link>
+                    .{" "}
+                  </span>
+                ) : null}
+                {hasInvalidEscrowFilter ? <span>Escrow filter is invalid. </span> : null}
+                {pendingCount > 0 ? <span>Pending: {pendingCount}. </span> : null}
+                {failedCount > 0 ? <span>Flagged: {failedCount}. </span> : null}
+                {completedCount === 0 ? <span>No completed transactions in current view.</span> : null}
+              </div>
             )}
           </div>
-        </div>
+        </section>
+      </main>
+
+      <div className="md:hidden">
+        <nav className="fixed bottom-0 left-0 z-50 flex w-full items-center justify-around rounded-t-[32px] border-t border-[#C4C9AF] dark:border-[#2A3550]/20 bg-white dark:bg-[#111A42]/80 px-6 pb-8 pt-4 shadow-[0_-10px_40px_rgba(25,28,24,0.05)] backdrop-blur-2xl">
+          <Link
+            href="/dashboard"
+            className="flex flex-col items-center justify-center text-[#191C18] dark:text-[#EFF2EB]/40 transition-transform active:scale-90"
+          >
+            <Home className="h-5 w-5" />
+            <span className="mt-1 text-[10px] font-bold uppercase tracking-widest">Home</span>
+          </Link>
+          <Link
+            href="/dashboard/escrows"
+            className="-mt-6 flex h-14 w-14 flex-col items-center justify-center rounded-full bg-[#C8F542] text-[#191C18] dark:text-[#EFF2EB] shadow-lg shadow-[#C8F542]/40 transition-transform active:scale-90"
+          >
+            <Handshake className="h-5 w-5" />
+          </Link>
+          <Link
+            href="/dashboard/notifications"
+            className="flex flex-col items-center justify-center text-[#191C18] dark:text-[#EFF2EB]/40 transition-transform active:scale-90"
+          >
+            <Bell className="h-5 w-5" />
+            <span className="mt-1 text-[10px] font-bold uppercase tracking-widest">Alerts</span>
+          </Link>
+          <Link
+            href="/dashboard/settings"
+            className="flex flex-col items-center justify-center text-[#191C18] dark:text-[#EFF2EB]/40 transition-transform active:scale-90"
+          >
+            <Menu className="h-5 w-5" />
+            <span className="mt-1 text-[10px] font-bold uppercase tracking-widest">Menu</span>
+          </Link>
+        </nav>
       </div>
     </div>
   );
 }
+
+

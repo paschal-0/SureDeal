@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { NextRequest } from "next/server";
+import { NotificationType } from "@prisma/client";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { GET, PATCH } from "./route";
@@ -65,6 +66,54 @@ describe("/api/notifications", () => {
     expect(payload.total).toBe(5);
   });
 
+  it("GET applies read/type/query filters", async () => {
+    mockedAuth.mockResolvedValue({ user: { id: "user_1" } } as never);
+    mockedDb.notification.findMany.mockResolvedValue([] as never);
+    mockedDb.notification.count
+      .mockResolvedValueOnce(0 as never)
+      .mockResolvedValueOnce(1 as never);
+
+    const response = await GET(
+      makeGetRequest(`?page=2&limit=15&read=unread&type=${NotificationType.DISPUTE_RESOLVED}&q=dispute`)
+    );
+
+    expect(response.status).toBe(200);
+    expect(mockedDb.notification.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        skip: 15,
+        take: 15,
+        where: expect.objectContaining({
+          userId: "user_1",
+          read: false,
+          type: NotificationType.DISPUTE_RESOLVED,
+          OR: expect.any(Array),
+        }),
+      })
+    );
+  });
+
+  it("GET ignores invalid read/type filters", async () => {
+    mockedAuth.mockResolvedValue({ user: { id: "user_1" } } as never);
+    mockedDb.notification.findMany.mockResolvedValue([] as never);
+    mockedDb.notification.count
+      .mockResolvedValueOnce(0 as never)
+      .mockResolvedValueOnce(0 as never);
+
+    const response = await GET(makeGetRequest("?read=invalid&type=UNKNOWN"));
+
+    expect(response.status).toBe(200);
+    expect(mockedDb.notification.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          userId: "user_1",
+        }),
+      })
+    );
+    const whereArg = mockedDb.notification.findMany.mock.calls[0]?.[0]?.where;
+    expect(whereArg.read).toBeUndefined();
+    expect(whereArg.type).toBeUndefined();
+  });
+
   it("PATCH returns 400 for invalid payload", async () => {
     mockedAuth.mockResolvedValue({ user: { id: "user_1" } } as never);
 
@@ -84,4 +133,3 @@ describe("/api/notifications", () => {
     expect(mockedDb.notification.updateMany).toHaveBeenCalled();
   });
 });
-

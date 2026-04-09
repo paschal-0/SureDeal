@@ -9,7 +9,7 @@ import { resetPasswordSchema } from "@/lib/validations";
 export async function POST(req: NextRequest) {
   try {
     const ip = getRequestIp(req.headers);
-    const ipRateLimit = consumeRateLimit({
+    const ipRateLimit = await consumeRateLimit({
       key: `reset:${ip}`,
       limit: 12,
       windowMs: 15 * 60 * 1000,
@@ -71,3 +71,4 @@ export async function POST(req: NextRequest) {
     );
   }
 }
+

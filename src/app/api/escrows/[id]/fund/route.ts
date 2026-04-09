@@ -21,7 +21,7 @@ export async function POST(
 
         const { id } = await params;
         const ip = getRequestIp(req.headers);
-        const rateLimit = consumeRateLimit({
+        const rateLimit = await consumeRateLimit({
             key: `escrow:fund:${session.user.id}:${id}:${ip}`,
             limit: 15,
             windowMs: 10 * 60 * 1000,
@@ -38,7 +38,7 @@ export async function POST(
             );
         }
 
-        return runIdempotentJson<Record<string, unknown>>({
+        return await runIdempotentJson<Record<string, unknown>>({
             key: req.headers.get("idempotency-key"),
             actorId: session.user.id,
             scope: `escrow:fund:${id}`,
@@ -105,3 +105,4 @@ export async function POST(
         );
     }
 }
+

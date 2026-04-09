@@ -2,20 +2,27 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, CheckCircle2, Loader2, RotateCcw } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Loader2, RotateCcw, UserCheck, UserX } from "lucide-react";
 
 interface AdminDisputeActionsProps {
   disputeId: string;
+  currentAdminId: string;
+  assignedAdminId: string | null;
 }
 
-export function AdminDisputeActions({ disputeId }: AdminDisputeActionsProps) {
+export function AdminDisputeActions({
+  disputeId,
+  currentAdminId,
+  assignedAdminId,
+}: AdminDisputeActionsProps) {
   const router = useRouter();
   const [notes, setNotes] = useState("");
   const [loading, setLoading] = useState<
-    "seller" | "buyer" | "review" | "evidence" | "escalate" | null
+    "seller" | "buyer" | "review" | "evidence" | "escalate" | "assign" | "unassign" | null
   >(null);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const isAssignedToMe = assignedAdminId === currentAdminId;
 
   const resolveDispute = async (decision: "RESOLVED_SELLER" | "RESOLVED_BUYER") => {
     setLoading(decision === "RESOLVED_SELLER" ? "seller" : "buyer");
@@ -98,6 +105,34 @@ export function AdminDisputeActions({ disputeId }: AdminDisputeActionsProps) {
     }
   };
 
+  const updateAssignment = async (assigneeId: string | null) => {
+    setLoading(assigneeId ? "assign" : "unassign");
+    setError("");
+    setSuccess("");
+
+    try {
+      const response = await fetch(`/api/admin/disputes/${disputeId}/assign`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ assigneeId }),
+      });
+      const data = await response.json();
+
+      if (!response.ok) {
+        setError(data.error || "Failed to update dispute ownership");
+        setLoading(null);
+        return;
+      }
+
+      setSuccess(assigneeId ? "Dispute assigned to you." : "Dispute unassigned.");
+      router.refresh();
+    } catch {
+      setError("Something went wrong. Please try again.");
+    } finally {
+      setLoading(null);
+    }
+  };
+
   return (
     <div className="space-y-3">
       <textarea
@@ -118,6 +153,40 @@ export function AdminDisputeActions({ disputeId }: AdminDisputeActionsProps) {
           {success}
         </div>
       )}
+
+      <div className="flex flex-col sm:flex-row gap-2">
+        {!isAssignedToMe && (
+          <button
+            onClick={() => updateAssignment(currentAdminId)}
+            disabled={!!loading}
+            className="btn-secondary !py-2.5 !px-4 text-xs justify-center"
+          >
+            {loading === "assign" ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <>
+                <UserCheck className="w-4 h-4" /> Assign To Me
+              </>
+            )}
+          </button>
+        )}
+
+        {assignedAdminId && (
+          <button
+            onClick={() => updateAssignment(null)}
+            disabled={!!loading}
+            className="btn-secondary !py-2.5 !px-4 text-xs justify-center text-sd-warning border-sd-warning/30 hover:bg-sd-warning/10"
+          >
+            {loading === "unassign" ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <>
+                <UserX className="w-4 h-4" /> Unassign
+              </>
+            )}
+          </button>
+        )}
+      </div>
 
       <div className="flex flex-col sm:flex-row gap-2">
         <button

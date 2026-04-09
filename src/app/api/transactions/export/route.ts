@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { consumeRateLimit, getRequestIp } from "@/lib/rate-limit";
+import { hasAdminPermission } from "@/lib/rbac";
 
 const MAX_EXPORT_LIMIT = 5000;
 const DEFAULT_EXPORT_LIMIT = 1000;
@@ -39,7 +40,7 @@ export async function GET(req: NextRequest) {
     }
 
     const ip = getRequestIp(req.headers);
-    const rateLimit = consumeRateLimit({
+    const rateLimit = await consumeRateLimit({
       key: `transactions:export:${session.user.id}:${ip}`,
       limit: 30,
       windowMs: 60 * 1000,
@@ -63,7 +64,7 @@ export async function GET(req: NextRequest) {
     const rawTo = searchParams.get("to");
     const escrowId = searchParams.get("escrowId") || undefined;
     const requestedUserId = searchParams.get("userId") || undefined;
-    const isAdmin = session.user.role === "ADMIN";
+    const isAdmin = hasAdminPermission(session.user.role, "TRANSACTION_GLOBAL_READ");
     const rawLimit = Number.parseInt(searchParams.get("limit") || "", 10);
     const limit = Number.isFinite(rawLimit)
       ? Math.min(Math.max(rawLimit, 1), MAX_EXPORT_LIMIT)
@@ -206,3 +207,4 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
 }
+

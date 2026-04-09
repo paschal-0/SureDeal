@@ -3,7 +3,13 @@ import { LoginClient } from "./login-client";
 export default async function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ registered?: string; verified?: string; reset?: string }>;
+  searchParams: Promise<{
+    registered?: string;
+    verified?: string;
+    reset?: string;
+    inviteToken?: string;
+    accept?: string;
+  }>;
 }) {
   const params = await searchParams;
 
@@ -12,6 +18,8 @@ export default async function LoginPage({
       registered={params.registered === "true"}
       verified={params.verified === "true"}
       passwordReset={params.reset === "true"}
+      inviteToken={params.inviteToken}
+      acceptInvite={params.accept === "true"}
     />
   );
 }

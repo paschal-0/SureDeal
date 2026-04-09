@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { NextRequest } from "next/server";
 import { verifyWebhookSignature } from "@/lib/payments";
+import { db } from "@/lib/db";
 import {
   markEscrowFunded,
   markRefundCompleted,
@@ -20,6 +21,15 @@ vi.mock("@/lib/escrow-engine", () => ({
   markRefundFailed: vi.fn(),
   settleEscrowFromTransferWebhook: vi.fn(),
   markPayoutFailed: vi.fn(),
+}));
+
+vi.mock("@/lib/db", () => ({
+  db: {
+    providerWebhookEvent: {
+      create: vi.fn(),
+      update: vi.fn(),
+    },
+  },
 }));
 
 vi.mock("@/lib/logger", () => ({
@@ -51,9 +61,13 @@ describe("POST /api/webhooks/paystack", () => {
     settleEscrowFromTransferWebhook
   );
   const mockedMarkPayoutFailed = vi.mocked(markPayoutFailed);
+  const mockedWebhookEventCreate = vi.mocked(db.providerWebhookEvent.create);
+  const mockedWebhookEventUpdate = vi.mocked(db.providerWebhookEvent.update);
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mockedWebhookEventCreate.mockResolvedValue({ id: "wh_evt_1" } as never);
+    mockedWebhookEventUpdate.mockResolvedValue({ id: "wh_evt_1" } as never);
   });
 
   it("returns 400 when signature is missing", async () => {
@@ -83,6 +97,28 @@ describe("POST /api/webhooks/paystack", () => {
 
     expect(response.status).toBe(200);
     expect(mockedMarkEscrowFunded).toHaveBeenCalledWith("ESC-123", "1001");
+    expect(mockedWebhookEventUpdate).toHaveBeenCalled();
+  });
+
+  it("short-circuits duplicate provider events", async () => {
+    mockedVerifyWebhookSignature.mockReturnValue(true);
+    mockedWebhookEventCreate.mockRejectedValue({ code: "P2002" } as never);
+
+    const response = await POST(
+      makeRequest(
+        JSON.stringify({
+          event: "charge.success",
+          data: { reference: "ESC-123", id: 1001 },
+        }),
+        "sig"
+      )
+    );
+    const payload = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(payload.duplicate).toBe(true);
+    expect(mockedMarkEscrowFunded).not.toHaveBeenCalled();
+    expect(mockedWebhookEventUpdate).not.toHaveBeenCalled();
   });
 
   it("handles transfer.success event", async () => {

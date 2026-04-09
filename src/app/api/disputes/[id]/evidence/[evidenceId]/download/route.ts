@@ -4,6 +4,7 @@ import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { isLocalEvidenceUrl, resolveLocalEvidencePath } from "@/lib/evidence-storage";
 import { logger } from "@/lib/logger";
+import { hasAdminPermission } from "@/lib/rbac";
 
 export const runtime = "nodejs";
 
@@ -40,7 +41,7 @@ export async function GET(
       return NextResponse.json({ error: "Evidence not found" }, { status: 404 });
     }
 
-    const isAdmin = session.user.role === "ADMIN";
+    const isAdmin = hasAdminPermission(session.user.role, "DISPUTE_MANAGE");
     const isParticipant =
       evidence.dispute.escrow.buyerId === session.user.id ||
       evidence.dispute.escrow.sellerId === session.user.id;

@@ -24,7 +24,7 @@
 - Next:
   - Improve success/error UX states on action flows.
 
-## Milestone 3 - Payout & Settlement Logic (In Progress)
+## Milestone 3 - Payout & Settlement Logic (Completed)
 - Goal: Complete financial settlement flow after buyer confirmation/dispute resolution.
 - Planned:
   - Implement payout initiation and persistence (transfer reference tracking). (Completed)
@@ -33,6 +33,8 @@
   - Add manual payout trigger endpoint for controlled retries. (Completed)
 - Exit criteria:
   - Escrows reach `SETTLED` or retry/error state deterministically.
+  - State transitions are guarded by conditional writes to prevent race-driven invalid transitions.
+  - Settlement trigger endpoint is idempotent + rate-limited to tolerate retries safely.
 
 ## Milestone 4 - Admin & Dispute Resolution (Completed)
 - Goal: Enable real dispute operations for admins.
@@ -59,7 +61,7 @@
 - Exit criteria:
   - Core flows covered by tests and passing in CI mode.
 
-## Milestone 6 - Money Movement Correctness (In Progress)
+## Milestone 6 - Money Movement Correctness (Completed)
 - Goal: Make payout/refund flows provider-backed and self-healing after missed webhooks.
 - Planned:
   - Replace synthetic buyer-refund completion with real provider refund initiation. (Completed)
@@ -69,6 +71,8 @@
 - Exit criteria:
   - Buyer-favored disputes no longer mark refund completed without provider interaction.
   - Pending payout/refund/funding records can be reconciled deterministically.
+  - Paystack webhook processing is replay-safe via persisted provider-event dedupe keys.
+  - Reconciliation reports explicit checked/settled/failed counters for operational SLO tracking.
 
 ## Milestone 7 - Lifecycle Automation (Completed)
 - Goal: Ensure escrow lifecycle transitions happen automatically when deadlines elapse.
@@ -240,3 +244,154 @@
   - Enforce expected escrow-context match when `escrowId` is present in callback flow. (Completed)
 - Exit criteria:
   - Callback verification only applies funding when reference, buyer identity, and escrow context are all consistent.
+
+## Milestone 26 - Escrow-linked Financial Visibility (Completed)
+- Goal: Make escrow-level money movement easier to audit from escrow and transactions views.
+- Planned:
+  - Surface escrow transaction ledger directly on escrow detail view. (Completed)
+  - Add escrow-scoped transaction filtering support in dashboard transactions page via `escrowId`. (Completed)
+  - Preserve escrow filter across type/status/date filters, pagination, and CSV export links. (Completed)
+- Exit criteria:
+  - Users/admins can deep-link to escrow-filtered transactions and keep scope while refining filters or exporting statements.
+
+## Milestone 27 - Escrow Discovery & Query Hardening (Completed)
+- Goal: Make escrow lookup scalable as user deal volume grows.
+- Planned:
+  - Extend escrow query engine and API to support text search (`q`) with input sanitization. (Completed)
+  - Add role-scoped filtering (`buyer`/`seller`/`both`) and robust page/limit validation in escrow listing API. (Completed)
+  - Upgrade dashboard escrow list UI with status + role + search filters and pagination that preserves active query state. (Completed)
+- Exit criteria:
+  - Users can quickly find specific escrows by participant/title/description and navigate large result sets without losing filter context.
+
+## Milestone 28 - Escrow Notes Collaboration (Completed)
+- Goal: Improve buyer/seller coordination with an in-context communication thread per escrow.
+- Planned:
+  - Add escrow notes data model and migration (`escrow_notes`). (Completed)
+  - Add authenticated escrow notes API with party/admin access controls and note creation rate-limiting. (Completed)
+  - Add escrow detail notes UI for posting and reading deal notes in chronological context. (Completed)
+  - Add tests for notes API + note validation schema. (Completed)
+- Exit criteria:
+  - Buyer and seller can exchange auditable notes directly on escrow detail without leaving the deal context.
+
+## Milestone 29 - Admin Escrow Oversight Access (Completed)
+- Goal: Close support visibility gaps by enabling safe admin escrow inspection across the platform.
+- Planned:
+  - Extend escrow listing query path to support admin global scope (`scope=all`) with optional participant filtering. (Completed)
+  - Update dashboard escrow list to show all escrows for admin sessions while preserving existing user-centric filters for non-admin users. (Completed)
+  - Allow admins to open escrow detail pages while keeping buyer/seller action controls hidden unless the viewer is a party. (Completed)
+  - Add API tests for admin global-scope escrow listing behavior. (Completed)
+- Exit criteria:
+  - Admins can inspect escrow records end-to-end without being incorrectly blocked or shown party-only actions.
+
+## Milestone 30 - Admin Escrow Triage Filters (Completed)
+- Goal: Improve admin triage speed when locating escrows for specific users.
+- Planned:
+  - Add admin participant `userId` filter control to `/dashboard/escrows`. (Completed)
+  - Preserve admin participant filter through status chips, search submission, and pagination links. (Completed)
+  - Improve admin escrow row context by showing both buyer and seller identities per record. (Completed)
+- Exit criteria:
+  - Admins can quickly narrow escrow list to a target participant and inspect both sides of each deal without opening every detail page.
+
+## Milestone 31 - Escrow Action Write Hardening (Completed)
+- Goal: Reduce accidental duplicate escrow actions and improve route-level reliability.
+- Planned:
+  - Add rate limiting to `PATCH /api/escrows/:id` action writes. (Completed)
+  - Wrap escrow action writes (`mark_delivered`, `confirm_delivery`, `cancel`) in idempotent execution keyed by actor + escrow action scope. (Completed)
+  - Add direct route tests for `/api/escrows/:id` covering GET access controls and PATCH action flows/errors. (Completed)
+- Exit criteria:
+  - Repeated client retries/double submissions on escrow actions are handled safely and route behavior is covered by automated tests.
+
+## Milestone 32 - Notifications Triage Filters (Completed)
+- Goal: Help users find important updates quickly as notification volume grows.
+- Planned:
+  - Add notifications API filters for read state, notification type, and keyword search. (Completed)
+  - Add dashboard notifications filters (read/type/search) with query-preserving pagination. (Completed)
+  - Extend notifications API route tests to cover filter parsing and query application. (Completed)
+- Exit criteria:
+  - Users can narrow notification history by status/type/keyword without losing context while paging through results.
+
+## Milestone 33 - Admin Audit Trail Triage Filters (Completed)
+- Goal: Improve operational investigations by making audit logs easier to narrow and navigate.
+- Planned:
+  - Extend admin audit logs API filtering with `targetType`, keyword search (`q`), and optional date range (`from`, `to`). (Completed)
+  - Add admin audit dashboard filters (action, actorId, targetType, search, date range) with query-preserving pagination. (Completed)
+  - Extend admin audit API tests to validate advanced filtering and pagination normalization. (Completed)
+- Exit criteria:
+  - Admins can quickly isolate relevant audit events across large histories without manual log scanning.
+
+## Milestone 34 - Admin Finance Exceptions Triage Filters (Completed)
+- Goal: Speed up payout/refund exception investigations as failed/pending transaction volume grows.
+- Planned:
+  - Add admin finance dashboard filters for exception `type` and `status` chips with query-preserving links. (Completed)
+  - Add admin finance search inputs (`q`, `escrowId`, `userId`) with pagination that preserves active filter context. (Completed)
+  - Update finance exception summary metrics and empty-state messaging to reflect filtered result sets. (Completed)
+- Exit criteria:
+  - Admins can narrow finance exceptions by transaction characteristics and navigate pages without losing triage context.
+
+## Milestone 35 - Admin Dispute Queue Triage Filters (Completed)
+- Goal: Improve operator response time by making the admin dispute queue easier to narrow and page through.
+- Planned:
+  - Add admin dispute status chips (`ALL OPEN`, `OPEN`, `UNDER_REVIEW`, `EVIDENCE_REQUESTED`, `ESCALATED`) with query-preserving links. (Completed)
+  - Add admin dispute search/identifier filters (`q`, `escrowId`, `openedById`) with query-preserving pagination. (Completed)
+  - Add filtered dispute status counters and filter-aware empty-state messaging to support faster queue triage. (Completed)
+- Exit criteria:
+  - Admins can isolate actionable disputes quickly and navigate queue pages without losing active filter context.
+
+## Milestone 36 - Dispute SLA Aging Signals (Completed)
+- Goal: Improve dispute-response prioritization by surfacing queue age risk directly in the admin workflow.
+- Planned:
+  - Add age-bucket triage counters for disputes (`<24h`, `24-72h`, `>72h`) and oldest-open age metric. (Completed)
+  - Add per-dispute SLA age badges (`Fresh`, `SLA Watch`, `SLA Risk`) with open-duration labels in queue rows. (Completed)
+  - Prioritize queue ordering by oldest dispute first while preserving existing filters/pagination/actions. (Completed)
+- Exit criteria:
+  - Admins can immediately identify stale disputes and prioritize high-risk items without manual age calculations.
+
+## Milestone 37 - Dispute Ownership Assignment Controls (Completed)
+- Goal: Ensure accountability and faster handling by giving each dispute a clear admin owner.
+- Planned:
+  - Extend dispute data model with nullable assignment fields (`assignedAdminId`, `assignedAt`) and migration/index support. (Completed)
+  - Add admin assignment API (`PATCH /api/admin/disputes/:id/assign`) with validation, admin-role enforcement, and audit logging. (Completed)
+  - Add admin dispute queue owner filters (`ALL`, `MINE`, `UNASSIGNED`), ownership visibility, and assign/unassign controls in the action panel. (Completed)
+  - Add automated tests for assignment route and assignment validation schema coverage. (Completed)
+- Exit criteria:
+  - Admins can claim/unassign disputes safely, filter queues by ownership, and maintain auditable assignment history.
+
+## Milestone 38 - Role-Scoped Admin Command Dashboards (Completed)
+- Goal: Split admin operations by duty domain while preserving a single admin platform.
+- Planned:
+  - Add role-specific admin command dashboards for Trust/Ops/Super tiers (`/dashboard/admin/trust`, `/dashboard/admin/ops`, `/dashboard/admin/super`). (Completed)
+  - Add role router page (`/dashboard/admin`) to redirect sessions to role-appropriate dashboard views. (Completed)
+  - Enforce permission-scoped admin navigation and module access via centralized RBAC helpers. (Completed)
+- Exit criteria:
+  - Admin users land on role-aligned dashboards and only see modules authorized for their role permissions.
+
+## Milestone 39 - Admin Invitation Lifecycle (Completed)
+- Goal: Move admin provisioning from manual DB operations to auditable in-app invitation workflows.
+- Planned:
+  - Add invitation data model + lifecycle states (`PENDING`, `ACCEPTED`, `REVOKED`, `EXPIRED`). (Completed)
+  - Implement invitation APIs (create/list/detail/resolve/resend/revoke/accept). (Completed)
+  - Add acceptance UI flow (`/auth/admin-invite/accept`) with token validation and existing/new-account branches. (Completed)
+  - Add invitation queue and detail dashboards for governance operations. (Completed)
+  - Add audit logging on invitation lifecycle actions. (Completed)
+- Exit criteria:
+  - Admin onboarding is tokenized, auditable, replay-safe, and executable without direct database intervention.
+
+## Milestone 40 - User Governance Controls (Completed)
+- Goal: Make account governance actions explicit, validated, and safe for operations.
+- Planned:
+  - Add user account-state endpoint (`PATCH /api/admin/users/:id/state`) with reason capture and session invalidation on disable. (Completed)
+  - Add security-review finalize endpoint (`POST /api/admin/users/:id/security-review`). (Completed)
+  - Harden user-role updates with self-change prevention and last-super-tier guardrails. (Completed)
+  - Expose governance controls in admin user directory and user detail surfaces. (Completed)
+- Exit criteria:
+  - Super/Ops admin governance workflows execute through authenticated APIs with safety guardrails and audit trails.
+
+## Milestone 41 - Counterparty Invite Escrow Onboarding (Completed)
+- Goal: Remove escrow creation friction when counterparties do not yet have accounts.
+- Planned:
+  - Extend escrow creation to support initiator role (`BUYER` or `SELLER`) and normalized counterparty targeting. (Completed)
+  - Add counterparty verification endpoint (`POST /api/escrows/verify-counterparty`) for pre-submit checks. (Completed)
+  - Persist escrow invite records for unknown counterparties and return structured pending-onboarding responses. (Completed)
+  - Dispatch invitation emails with registration links to continue escrow setup. (Completed)
+- Exit criteria:
+  - Escrow initiation no longer hard-fails on missing counterparty accounts; invitation-driven onboarding keeps the flow moving.

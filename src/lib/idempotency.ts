@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { logger } from "@/lib/logger";
+import { toJsonSafe } from "@/lib/api-response";
 
 const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9:_-]{8,128}$/;
 
@@ -84,7 +85,7 @@ function toPrismaJsonValue(value: unknown): Prisma.InputJsonValue | null {
 }
 
 function toJsonResponse<TBody>(result: IdempotentResult<TBody>) {
-  return NextResponse.json(result.body, { status: result.status });
+  return NextResponse.json(toJsonSafe(result.body), { status: result.status });
 }
 
 export async function runIdempotentJson<TBody>(

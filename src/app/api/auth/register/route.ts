@@ -5,7 +5,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import { db } from "@/lib/db";
-import { issueEmailVerificationToken } from "@/lib/auth-tokens";
+import { issueEmailVerificationOtp } from "@/lib/auth-tokens";
+import { claimPendingEscrowInvitesForEmail } from "@/lib/escrow-engine";
 import { logger } from "@/lib/logger";
 import { sendEmail } from "@/lib/mailer";
 import { consumeRateLimit, getRequestIp } from "@/lib/rate-limit";
@@ -14,7 +15,7 @@ import { signUpSchema } from "@/lib/validations";
 export async function POST(req: NextRequest) {
     try {
         const ip = getRequestIp(req.headers);
-        const rateLimit = consumeRateLimit({
+        const rateLimit = await consumeRateLimit({
             key: `register:${ip}`,
             limit: 8,
             windowMs: 15 * 60 * 1000,
@@ -27,7 +28,13 @@ export async function POST(req: NextRequest) {
         }
 
         const body = await req.json();
-        const validated = signUpSchema.parse(body);
+        const validated = signUpSchema.parse({
+            ...body,
+            phone:
+                typeof body?.phone === "string" && body.phone.trim().length === 0
+                    ? undefined
+                    : body?.phone,
+        });
         const normalizedEmail = validated.email.trim().toLowerCase();
 
         // Check if email already exists
@@ -76,32 +83,27 @@ export async function POST(req: NextRequest) {
             },
         });
 
-        const issued = await issueEmailVerificationToken(normalizedEmail);
-        const requestOrigin = (() => {
-            try {
-                return new URL(req.url).origin;
-            } catch {
-                return "http://localhost:3000";
-            }
-        })();
-        const appUrl =
-            process.env.NEXT_PUBLIC_APP_URL ||
-            process.env.NEXTAUTH_URL ||
-            requestOrigin;
-        const verificationLink = `${appUrl}/auth/verify-email?email=${encodeURIComponent(
-            normalizedEmail
-        )}&token=${issued.token}`;
+        const claimedInviteResult = await claimPendingEscrowInvitesForEmail({
+            userId: user.id,
+            email: normalizedEmail,
+        });
+
+        const issued = await issueEmailVerificationOtp(normalizedEmail);
+        const expiryMinutes = Math.max(
+            Math.ceil((issued.expires.getTime() - Date.now()) / 60000),
+            1
+        );
 
         try {
             await sendEmail({
                 to: normalizedEmail,
-                subject: "Verify your SureDeal email address",
-                text: `Welcome to SureDeal.\n\nVerify your email by visiting: ${verificationLink}\n\nThis link expires in 24 hours.`,
+                subject: "Your SureDeal verification code",
+                text: `Welcome to SureDeal.\n\nYour verification code is: ${issued.code}\n\nIt expires in ${expiryMinutes} minutes.`,
                 html: `
                   <p>Welcome to SureDeal.</p>
-                  <p>Please verify your email address by clicking the link below:</p>
-                  <p><a href="${verificationLink}">Verify Email</a></p>
-                  <p>This link expires in 24 hours.</p>
+                  <p>Please verify your email address with this code:</p>
+                  <p style="font-size: 24px; font-weight: 700; letter-spacing: 0.2em;">${issued.code}</p>
+                  <p>This code expires in ${expiryMinutes} minutes.</p>
                 `,
             });
         } catch (mailError) {
@@ -115,9 +117,11 @@ export async function POST(req: NextRequest) {
         return NextResponse.json(
             {
                 message:
-                    "Account created successfully. Check your email to verify your account.",
+                    "Account created successfully. Enter the OTP sent to your email to verify your account.",
                 user,
+                claimedEscrows: claimedInviteResult.createdEscrows.length,
                 verificationRequired: true,
+                verificationChannel: "email_otp",
             },
             { status: 201 }
         );
@@ -137,3 +141,4 @@ export async function POST(req: NextRequest) {
         );
     }
 }
+

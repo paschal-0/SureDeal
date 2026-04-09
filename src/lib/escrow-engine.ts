@@ -5,7 +5,15 @@
  * for the escrow lifecycle.
  */
 
-import { DisputeStatus, EscrowStatus } from "@prisma/client";
+import {
+    DisputeReason,
+    DisputeStatus,
+    EscrowCategory,
+    EscrowInitiatorRole,
+    EscrowInviteStatus,
+    EscrowStatus,
+    Prisma,
+} from "@prisma/client";
 import { db } from "./db";
 import { logger } from "./logger";
 import {
@@ -20,6 +28,8 @@ import {
     initiateTransfer,
 } from "./payments";
 import { calculateFee, generateReference } from "./utils";
+
+const ESCROW_INVITE_EXPIRY_HOURS = 72;
 
 // ============================================================
 // STATE MACHINE DEFINITION
@@ -75,16 +85,119 @@ export interface CreateEscrowInput {
     metadata?: Record<string, unknown>;
 }
 
+export interface CreateEscrowOrInviteInput {
+    title: string;
+    description?: string;
+    amount: number; // in naira
+    currency?: string;
+    category?: string;
+    initiatorId: string;
+    initiatorRole: EscrowInitiatorRole;
+    counterpartyEmail: string;
+    deliveryDeadline?: Date;
+    inspectionPeriod?: number;
+}
+
+export type CreateEscrowOrInviteResult =
+    | {
+          kind: "escrow_created";
+          escrow: Awaited<ReturnType<typeof createEscrowRecord>>;
+      }
+    | {
+          kind: "invite_sent";
+          invite: {
+              id: string;
+              counterpartyEmail: string;
+              initiatorName: string;
+              initiatorRole: EscrowInitiatorRole;
+              title: string;
+              amountInKobo: bigint;
+              currency: string;
+              category: EscrowCategory;
+              expiresAt: Date | null;
+              sendCount: number;
+          };
+      };
+
+type EscrowWriteClient = Prisma.TransactionClient | typeof db;
+
+interface CreateEscrowRecordInput {
+    title: string;
+    description?: string;
+    amountInKobo: bigint;
+    currency: string;
+    category: EscrowCategory;
+    buyerId: string;
+    sellerId: string;
+    inspectionPeriod: number;
+    deliveryDeadline?: Date;
+    changedById: string;
+}
+
+function normalizeEmail(email: string) {
+    return email.trim().toLowerCase();
+}
+
+async function createEscrowRecord(
+    tx: EscrowWriteClient,
+    input: CreateEscrowRecordInput
+) {
+    const fee = calculateFee(input.amountInKobo);
+
+    return tx.escrow.create({
+        data: {
+            title: input.title,
+            description: input.description,
+            amount: input.amountInKobo,
+            currency: input.currency,
+            fee,
+            status: EscrowStatus.AWAITING_PAYMENT,
+            category: input.category,
+            buyerId: input.buyerId,
+            sellerId: input.sellerId,
+            inspectionPeriod: input.inspectionPeriod,
+            deliveryDeadline: input.deliveryDeadline,
+            expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+            paymentReference: generateReference("ESC"),
+            statusHistory: {
+                create: {
+                    fromStatus: EscrowStatus.CREATED,
+                    toStatus: EscrowStatus.AWAITING_PAYMENT,
+                    changedById: input.changedById,
+                    reason: "Escrow created",
+                },
+            },
+        },
+        include: {
+            buyer: { select: { id: true, name: true, email: true } },
+            seller: { select: { id: true, name: true, email: true } },
+        },
+    });
+}
+
+async function notifyEscrowCreatedFromRecord(escrow: {
+    id: string;
+    title: string;
+    buyerId: string;
+    sellerId: string;
+}) {
+    await notifyEscrowCreated({
+        escrowId: escrow.id,
+        title: escrow.title,
+        buyerId: escrow.buyerId,
+        sellerId: escrow.sellerId,
+    });
+}
+
 /**
  * Create a new escrow transaction.
  */
 export async function createEscrow(input: CreateEscrowInput) {
     const amountInKobo = BigInt(Math.round(input.amount * 100));
-    const fee = calculateFee(amountInKobo);
 
     // Find or lookup seller by email
     const seller = await db.user.findUnique({
-        where: { email: input.sellerEmail },
+        where: { email: normalizeEmail(input.sellerEmail) },
     });
 
     if (!seller) {
@@ -95,44 +208,284 @@ export async function createEscrow(input: CreateEscrowInput) {
         throw new Error("You cannot create an escrow with yourself.");
     }
 
-    const escrow = await db.escrow.create({
-        data: {
-            title: input.title,
-            description: input.description,
-            amount: amountInKobo,
-            currency: input.currency || "NGN",
-            fee,
-            status: EscrowStatus.AWAITING_PAYMENT,
-            category: (input.category as never) || "PRODUCT",
-            buyerId: input.buyerId,
-            sellerId: seller.id,
-            inspectionPeriod: input.inspectionPeriod || 3,
-            deliveryDeadline: input.deliveryDeadline,
-            expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000), // 24 hours to pay
-            paymentReference: generateReference("ESC"),
-            statusHistory: {
-                create: {
-                    fromStatus: EscrowStatus.CREATED,
-                    toStatus: EscrowStatus.AWAITING_PAYMENT,
-                    changedById: input.buyerId,
-                    reason: "Escrow created",
-                },
-            },
-        },
-        include: {
-            buyer: { select: { id: true, name: true, email: true } },
-            seller: { select: { id: true, name: true, email: true } },
-        },
+    const escrow = await createEscrowRecord(db, {
+        title: input.title,
+        description: input.description,
+        amountInKobo,
+        currency: input.currency || "NGN",
+        category: (input.category as EscrowCategory) || EscrowCategory.PRODUCT,
+        buyerId: input.buyerId,
+        sellerId: seller.id,
+        inspectionPeriod: input.inspectionPeriod || 3,
+        deliveryDeadline: input.deliveryDeadline,
+        changedById: input.buyerId,
     });
 
-    await notifyEscrowCreated({
-        escrowId: escrow.id,
-        title: escrow.title,
-        buyerId: escrow.buyerId,
-        sellerId: escrow.sellerId,
-    });
+    await notifyEscrowCreatedFromRecord(escrow);
 
     return escrow;
+}
+
+export async function createEscrowOrInvite(
+    input: CreateEscrowOrInviteInput
+): Promise<CreateEscrowOrInviteResult> {
+    const amountInKobo = BigInt(Math.round(input.amount * 100));
+    const normalizedCounterpartyEmail = normalizeEmail(input.counterpartyEmail);
+    const normalizedCurrency = (input.currency || "NGN").toUpperCase();
+    const category =
+        (input.category as EscrowCategory | undefined) || EscrowCategory.PRODUCT;
+
+    const [initiator, counterparty] = await Promise.all([
+        db.user.findUnique({
+            where: { id: input.initiatorId },
+            select: { id: true, email: true, name: true },
+        }),
+        db.user.findUnique({
+            where: { email: normalizedCounterpartyEmail },
+            select: { id: true, email: true },
+        }),
+    ]);
+
+    if (!initiator) {
+        throw new Error("Initiator account not found.");
+    }
+
+    if (normalizeEmail(initiator.email) === normalizedCounterpartyEmail) {
+        throw new Error("You cannot create an escrow with yourself.");
+    }
+
+    if (counterparty) {
+        const buyerId =
+            input.initiatorRole === EscrowInitiatorRole.BUYER
+                ? initiator.id
+                : counterparty.id;
+        const sellerId =
+            input.initiatorRole === EscrowInitiatorRole.BUYER
+                ? counterparty.id
+                : initiator.id;
+
+        const escrow = await createEscrowRecord(db, {
+            title: input.title,
+            description: input.description,
+            amountInKobo,
+            currency: normalizedCurrency,
+            category,
+            buyerId,
+            sellerId,
+            inspectionPeriod: input.inspectionPeriod || 3,
+            deliveryDeadline: input.deliveryDeadline,
+            changedById: initiator.id,
+        });
+
+        await notifyEscrowCreatedFromRecord(escrow);
+        return { kind: "escrow_created", escrow };
+    }
+
+    const now = new Date();
+    const expiresAt = new Date(
+        now.getTime() + ESCROW_INVITE_EXPIRY_HOURS * 60 * 60 * 1000
+    );
+
+    const existingInvite = await db.escrowInvite.findFirst({
+        where: {
+            initiatorId: initiator.id,
+            counterpartyEmail: normalizedCounterpartyEmail,
+            status: EscrowInviteStatus.PENDING,
+            OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+        },
+        orderBy: { createdAt: "desc" },
+    });
+
+    const invite = existingInvite
+        ? await db.escrowInvite.update({
+              where: { id: existingInvite.id },
+              data: {
+                  title: input.title,
+                  description: input.description,
+                  amount: amountInKobo,
+                  currency: normalizedCurrency,
+                  category,
+                  inspectionPeriod: input.inspectionPeriod || 3,
+                  deliveryDeadline: input.deliveryDeadline,
+                  expiresAt,
+                  lastSentAt: now,
+                  sendCount: existingInvite.sendCount + 1,
+              },
+          })
+        : await db.escrowInvite.create({
+              data: {
+                  initiatorId: initiator.id,
+                  initiatorRole: input.initiatorRole,
+                  counterpartyEmail: normalizedCounterpartyEmail,
+                  title: input.title,
+                  description: input.description,
+                  amount: amountInKobo,
+                  currency: normalizedCurrency,
+                  category,
+                  inspectionPeriod: input.inspectionPeriod || 3,
+                  deliveryDeadline: input.deliveryDeadline,
+                  status: EscrowInviteStatus.PENDING,
+                  expiresAt,
+                  lastSentAt: now,
+              },
+          });
+
+    return {
+        kind: "invite_sent",
+        invite: {
+            id: invite.id,
+            counterpartyEmail: invite.counterpartyEmail,
+            initiatorName: initiator.name || initiator.email,
+            initiatorRole: invite.initiatorRole,
+            title: invite.title,
+            amountInKobo: invite.amount,
+            currency: invite.currency,
+            category: invite.category,
+            expiresAt: invite.expiresAt,
+            sendCount: invite.sendCount,
+        },
+    };
+}
+
+export async function claimPendingEscrowInvitesForEmail(params: {
+    userId: string;
+    email: string;
+}) {
+    const normalizedEmail = normalizeEmail(params.email);
+    const now = new Date();
+
+    await db.escrowInvite.updateMany({
+        where: {
+            counterpartyEmail: normalizedEmail,
+            status: EscrowInviteStatus.PENDING,
+            expiresAt: { lte: now },
+        },
+        data: {
+            status: EscrowInviteStatus.EXPIRED,
+        },
+    });
+
+    const pendingInvites = await db.escrowInvite.findMany({
+        where: {
+            counterpartyEmail: normalizedEmail,
+            status: EscrowInviteStatus.PENDING,
+            OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+        },
+        orderBy: { createdAt: "asc" },
+    });
+
+    if (pendingInvites.length === 0) {
+        return { createdEscrows: [] as string[] };
+    }
+
+    const createdEscrows: Array<{
+        id: string;
+        title: string;
+        buyerId: string;
+        sellerId: string;
+    }> = [];
+
+    for (const invite of pendingInvites) {
+        const created = await db.$transaction(async (tx) => {
+            const currentInvite = await tx.escrowInvite.findUnique({
+                where: { id: invite.id },
+                select: {
+                    id: true,
+                    initiatorId: true,
+                    initiatorRole: true,
+                    title: true,
+                    description: true,
+                    amount: true,
+                    currency: true,
+                    category: true,
+                    inspectionPeriod: true,
+                    deliveryDeadline: true,
+                    status: true,
+                    expiresAt: true,
+                    updatedAt: true,
+                },
+            });
+
+            if (!currentInvite || currentInvite.status !== EscrowInviteStatus.PENDING) {
+                return null;
+            }
+
+            if (currentInvite.expiresAt && currentInvite.expiresAt.getTime() <= Date.now()) {
+                await tx.escrowInvite.update({
+                    where: { id: currentInvite.id },
+                    data: { status: EscrowInviteStatus.EXPIRED },
+                });
+                return null;
+            }
+
+            const initiator = await tx.user.findUnique({
+                where: { id: currentInvite.initiatorId },
+                select: { id: true },
+            });
+
+            if (!initiator || initiator.id === params.userId) {
+                await tx.escrowInvite.update({
+                    where: { id: currentInvite.id },
+                    data: { status: EscrowInviteStatus.CANCELLED },
+                });
+                return null;
+            }
+
+            const claimResult = await tx.escrowInvite.updateMany({
+                where: {
+                    id: currentInvite.id,
+                    status: EscrowInviteStatus.PENDING,
+                    updatedAt: currentInvite.updatedAt,
+                },
+                data: {
+                    status: EscrowInviteStatus.ACCEPTED,
+                    claimedById: params.userId,
+                    claimedAt: new Date(),
+                },
+            });
+
+            if (claimResult.count !== 1) {
+                return null;
+            }
+
+            const buyerId =
+                currentInvite.initiatorRole === EscrowInitiatorRole.BUYER
+                    ? initiator.id
+                    : params.userId;
+            const sellerId =
+                currentInvite.initiatorRole === EscrowInitiatorRole.BUYER
+                    ? params.userId
+                    : initiator.id;
+
+            return createEscrowRecord(tx, {
+                title: currentInvite.title,
+                description: currentInvite.description || undefined,
+                amountInKobo: currentInvite.amount,
+                currency: currentInvite.currency,
+                category: currentInvite.category,
+                buyerId,
+                sellerId,
+                inspectionPeriod: currentInvite.inspectionPeriod,
+                deliveryDeadline: currentInvite.deliveryDeadline || undefined,
+                changedById: initiator.id,
+            });
+        });
+
+        if (created) {
+            createdEscrows.push({
+                id: created.id,
+                title: created.title,
+                buyerId: created.buyerId,
+                sellerId: created.sellerId,
+            });
+        }
+    }
+
+    await Promise.all(
+        createdEscrows.map((escrow) => notifyEscrowCreatedFromRecord(escrow))
+    );
+
+    return { createdEscrows: createdEscrows.map((item) => item.id) };
 }
 
 /**
@@ -144,39 +497,59 @@ export async function transitionEscrow(
     userId: string,
     reason?: string
 ) {
-    const escrow = await db.escrow.findUnique({
-        where: { id: escrowId },
-    });
-
-    if (!escrow) {
-        throw new Error("Escrow not found.");
-    }
-
-    if (!isValidTransition(escrow.status, newStatus)) {
-        throw new Error(
-            `Invalid transition from ${escrow.status} to ${newStatus}.`
-        );
-    }
-
-    // Business rule enforcement
-    validateTransitionPermissions(escrow, newStatus, userId);
-
-    // Determine timestamp fields to update
-    const timestampUpdates: Record<string, Date> = {};
-    if (newStatus === EscrowStatus.FUNDED) timestampUpdates.fundedAt = new Date();
-    if (newStatus === EscrowStatus.DELIVERED) timestampUpdates.deliveredAt = new Date();
-    if (newStatus === EscrowStatus.COMPLETED) timestampUpdates.completedAt = new Date();
-    if (newStatus === EscrowStatus.SETTLED) timestampUpdates.settledAt = new Date();
-
-    const updated = await db.$transaction(async (tx) => {
-        // Update escrow
-        const updatedEscrow = await tx.escrow.update({
+    const result = await db.$transaction(async (tx) => {
+        const escrow = await tx.escrow.findUnique({
             where: { id: escrowId },
+            select: {
+                id: true,
+                title: true,
+                buyerId: true,
+                sellerId: true,
+                status: true,
+            },
+        });
+
+        if (!escrow) {
+            throw new Error("Escrow not found.");
+        }
+
+        if (!isValidTransition(escrow.status, newStatus)) {
+            throw new Error(
+                `Invalid transition from ${escrow.status} to ${newStatus}.`
+            );
+        }
+
+        // Business rule enforcement
+        validateTransitionPermissions(escrow, newStatus, userId);
+
+        // Determine timestamp fields to update
+        const timestampUpdates: Record<string, Date> = {};
+        if (newStatus === EscrowStatus.FUNDED) timestampUpdates.fundedAt = new Date();
+        if (newStatus === EscrowStatus.DELIVERED) timestampUpdates.deliveredAt = new Date();
+        if (newStatus === EscrowStatus.COMPLETED) timestampUpdates.completedAt = new Date();
+        if (newStatus === EscrowStatus.SETTLED) timestampUpdates.settledAt = new Date();
+
+        const updateResult = await tx.escrow.updateMany({
+            where: {
+                id: escrowId,
+                status: escrow.status,
+            },
             data: {
                 status: newStatus,
                 ...timestampUpdates,
             },
         });
+
+        if (updateResult.count !== 1) {
+            throw new Error("Escrow state changed during transition. Retry the action.");
+        }
+
+        const updatedEscrow = await tx.escrow.findUnique({
+            where: { id: escrowId },
+        });
+        if (!updatedEscrow) {
+            throw new Error("Escrow not found after transition.");
+        }
 
         // Record status change in history
         await tx.escrowStatusHistory.create({
@@ -189,18 +562,21 @@ export async function transitionEscrow(
             },
         });
 
-        return updatedEscrow;
+        return {
+            updatedEscrow,
+            escrowContext: escrow,
+        };
     });
 
     await notifyEscrowStatusChanged({
-        escrowId: escrow.id,
-        title: escrow.title,
+        escrowId: result.escrowContext.id,
+        title: result.escrowContext.title,
         status: newStatus,
-        buyerId: escrow.buyerId,
-        sellerId: escrow.sellerId,
+        buyerId: result.escrowContext.buyerId,
+        sellerId: result.escrowContext.sellerId,
     });
 
-    return updated;
+    return result.updatedEscrow;
 }
 
 /**
@@ -210,46 +586,76 @@ export async function markEscrowFunded(
     paymentReference: string,
     externalRef: string
 ) {
-    const escrow = await db.escrow.findUnique({
-        where: { paymentReference },
-    });
-
-    if (!escrow) {
-        throw new Error("Escrow not found for payment reference.");
-    }
-
-    if (escrow.status !== EscrowStatus.AWAITING_PAYMENT) {
-        // Idempotent — already funded
-        if (escrow.status === EscrowStatus.FUNDED) return escrow;
-        throw new Error(`Cannot fund escrow in ${escrow.status} state.`);
-    }
-
     const result = await db.$transaction(async (tx) => {
-        // Update escrow status
-        const updated = await tx.escrow.update({
-            where: { id: escrow.id },
+        const escrow = await tx.escrow.findUnique({
+            where: { paymentReference },
+        });
+
+        if (!escrow) {
+            throw new Error("Escrow not found for payment reference.");
+        }
+
+        if (escrow.status !== EscrowStatus.AWAITING_PAYMENT) {
+            // Idempotent - already funded
+            if (escrow.status === EscrowStatus.FUNDED) {
+                return {
+                    escrow,
+                    alreadyFunded: true,
+                };
+            }
+            throw new Error(`Cannot fund escrow in ${escrow.status} state.`);
+        }
+
+        const updateResult = await tx.escrow.updateMany({
+            where: {
+                id: escrow.id,
+                status: EscrowStatus.AWAITING_PAYMENT,
+            },
             data: {
                 status: EscrowStatus.FUNDED,
                 fundedAt: new Date(),
             },
         });
 
-        // Create funding transaction record
-        await tx.transaction.create({
-            data: {
+        if (updateResult.count !== 1) {
+            const latestEscrow = await tx.escrow.findUnique({
+                where: { id: escrow.id },
+            });
+            if (latestEscrow?.status === EscrowStatus.FUNDED) {
+                return {
+                    escrow: latestEscrow,
+                    alreadyFunded: true,
+                };
+            }
+            throw new Error("Escrow state changed during funding. Retry verification.");
+        }
+
+        // Create funding transaction record when this provider reference is first seen.
+        const existingFundingTx = await tx.transaction.findFirst({
+            where: {
                 escrowId: escrow.id,
-                userId: escrow.buyerId,
                 type: "FUNDING",
-                status: "COMPLETED",
-                amount: escrow.amount,
-                currency: escrow.currency,
-                reference: generateReference("TXN"),
                 externalRef,
-                description: `Payment for escrow: ${escrow.title}`,
             },
+            select: { id: true },
         });
 
-        // Record status change
+        if (!existingFundingTx) {
+            await tx.transaction.create({
+                data: {
+                    escrowId: escrow.id,
+                    userId: escrow.buyerId,
+                    type: "FUNDING",
+                    status: "COMPLETED",
+                    amount: escrow.amount,
+                    currency: escrow.currency,
+                    reference: generateReference("TXN"),
+                    externalRef,
+                    description: `Payment for escrow: ${escrow.title}`,
+                },
+            });
+        }
+
         await tx.escrowStatusHistory.create({
             data: {
                 escrowId: escrow.id,
@@ -260,19 +666,31 @@ export async function markEscrowFunded(
             },
         });
 
-        return updated;
+        const updatedEscrow = await tx.escrow.findUnique({
+            where: { id: escrow.id },
+        });
+        if (!updatedEscrow) {
+            throw new Error("Escrow not found after funding transition.");
+        }
+
+        return {
+            escrow: updatedEscrow,
+            alreadyFunded: false,
+        };
     });
 
-    await notifyEscrowFunded({
-        escrowId: escrow.id,
-        title: escrow.title,
-        buyerId: escrow.buyerId,
-        sellerId: escrow.sellerId,
-        amount: escrow.amount.toString(),
-        currency: escrow.currency,
-    });
+    if (!result.alreadyFunded) {
+        await notifyEscrowFunded({
+            escrowId: result.escrow.id,
+            title: result.escrow.title,
+            buyerId: result.escrow.buyerId,
+            sellerId: result.escrow.sellerId,
+            amount: result.escrow.amount.toString(),
+            currency: result.escrow.currency,
+        });
+    }
 
-    return result;
+    return result.escrow;
 }
 
 /**
@@ -287,6 +705,104 @@ export async function confirmDelivery(escrowId: string, buyerId: string) {
  */
 export async function markDelivered(escrowId: string, sellerId: string) {
     return transitionEscrow(escrowId, EscrowStatus.DELIVERED, sellerId, "Seller marked as delivered");
+}
+
+export async function openDisputeAtomically(params: {
+    escrowId: string;
+    openedById: string;
+    reason: DisputeReason;
+    description: string;
+}) {
+    const result = await db.$transaction(async (tx) => {
+        const escrow = await tx.escrow.findUnique({
+            where: { id: params.escrowId },
+            select: {
+                id: true,
+                title: true,
+                status: true,
+                buyerId: true,
+                sellerId: true,
+            },
+        });
+
+        if (!escrow) {
+            throw new Error("Escrow not found");
+        }
+
+        if (
+            escrow.buyerId !== params.openedById &&
+            escrow.sellerId !== params.openedById
+        ) {
+            throw new Error("Forbidden");
+        }
+
+        if (
+            escrow.status !== EscrowStatus.FUNDED &&
+            escrow.status !== EscrowStatus.DELIVERED
+        ) {
+            throw new Error("Cannot open a dispute on this escrow in its current state");
+        }
+
+        const existingDispute = await tx.dispute.findFirst({
+            where: {
+                escrowId: params.escrowId,
+                status: { in: ["OPEN", "UNDER_REVIEW", "EVIDENCE_REQUESTED", "ESCALATED"] },
+            },
+            select: { id: true },
+        });
+
+        if (existingDispute) {
+            throw new Error("There is already an open dispute on this escrow");
+        }
+
+        const updateResult = await tx.escrow.updateMany({
+            where: {
+                id: params.escrowId,
+                status: escrow.status,
+            },
+            data: {
+                status: EscrowStatus.DISPUTED,
+            },
+        });
+
+        if (updateResult.count !== 1) {
+            throw new Error("Escrow state changed during dispute creation. Retry.");
+        }
+
+        const dispute = await tx.dispute.create({
+            data: {
+                escrowId: params.escrowId,
+                openedById: params.openedById,
+                reason: params.reason,
+                description: params.description,
+            },
+        });
+
+        await tx.escrowStatusHistory.create({
+            data: {
+                escrowId: params.escrowId,
+                fromStatus: escrow.status,
+                toStatus: EscrowStatus.DISPUTED,
+                changedById: params.openedById,
+                reason: `Dispute opened: ${params.reason}`,
+            },
+        });
+
+        return {
+            dispute,
+            escrow,
+        };
+    });
+
+    await notifyEscrowStatusChanged({
+        escrowId: result.escrow.id,
+        title: result.escrow.title,
+        status: EscrowStatus.DISPUTED,
+        buyerId: result.escrow.buyerId,
+        sellerId: result.escrow.sellerId,
+    });
+
+    return result.dispute;
 }
 
 /**
@@ -872,12 +1388,19 @@ export async function resolveDisputeByAdmin(params: {
             },
         });
 
-        await tx.escrow.update({
-            where: { id: dispute.escrowId },
+        const escrowUpdateResult = await tx.escrow.updateMany({
+            where: {
+                id: dispute.escrowId,
+                status: dispute.escrow.status,
+            },
             data: {
                 status: transitionTarget,
             },
         });
+
+        if (escrowUpdateResult.count !== 1) {
+            throw new Error("Escrow state changed during dispute resolution. Retry.");
+        }
 
         await tx.escrowStatusHistory.create({
             data: {
@@ -992,18 +1515,76 @@ export async function getUserEscrows(
         role?: "buyer" | "seller" | "both";
         page?: number;
         limit?: number;
+        q?: string;
+        includeAll?: boolean;
+        userIdFilter?: string;
     } = {}
 ) {
-    const { status, role = "both", page = 1, limit = 10 } = options;
+    const {
+        status,
+        role = "both",
+        page = 1,
+        limit = 10,
+        q,
+        includeAll = false,
+        userIdFilter,
+    } = options;
     const skip = (page - 1) * limit;
 
-    const where: Record<string, unknown> = {};
+    const whereClauses: Prisma.EscrowWhereInput[] = [];
 
-    if (role === "buyer") where.buyerId = userId;
-    else if (role === "seller") where.sellerId = userId;
-    else where.OR = [{ buyerId: userId }, { sellerId: userId }];
+    if (includeAll) {
+        if (userIdFilter) {
+            whereClauses.push({
+                OR: [{ buyerId: userIdFilter }, { sellerId: userIdFilter }],
+            });
+        }
+    } else {
+        const roleScope: Prisma.EscrowWhereInput =
+            role === "buyer"
+                ? { buyerId: userId }
+                : role === "seller"
+                  ? { sellerId: userId }
+                  : { OR: [{ buyerId: userId }, { sellerId: userId }] };
 
-    if (status) where.status = status;
+        whereClauses.push(roleScope);
+    }
+
+    if (status) {
+        whereClauses.push({ status });
+    }
+
+    if (q) {
+        whereClauses.push({
+            OR: [
+                { title: { contains: q, mode: "insensitive" } },
+                { description: { contains: q, mode: "insensitive" } },
+                {
+                    buyer: {
+                        OR: [
+                            { name: { contains: q, mode: "insensitive" } },
+                            { email: { contains: q, mode: "insensitive" } },
+                        ],
+                    },
+                },
+                {
+                    seller: {
+                        OR: [
+                            { name: { contains: q, mode: "insensitive" } },
+                            { email: { contains: q, mode: "insensitive" } },
+                        ],
+                    },
+                },
+            ],
+        });
+    }
+
+    const where: Prisma.EscrowWhereInput =
+        whereClauses.length === 0
+            ? {}
+            : whereClauses.length === 1
+              ? whereClauses[0]
+              : { AND: whereClauses };
 
     const [escrows, total] = await Promise.all([
         db.escrow.findMany({
@@ -1023,6 +1604,8 @@ export async function getUserEscrows(
         escrows,
         total,
         page,
-        totalPages: Math.ceil(total / limit),
+        totalPages: Math.max(1, Math.ceil(total / limit)),
     };
 }
+
+

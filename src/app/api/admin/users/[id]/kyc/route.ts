@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { notifyUsers } from "@/lib/notifications";
+import { hasAdminPermission } from "@/lib/rbac";
 import { writeAdminAuditLog } from "@/lib/audit-log";
 import { adminUpdateKycSchema } from "@/lib/validations";
 import { logger } from "@/lib/logger";
@@ -16,7 +17,7 @@ export async function PATCH(
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    if (session.user.role !== "ADMIN") {
+    if (!hasAdminPermission(session.user.role, "KYC_MANAGE")) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 

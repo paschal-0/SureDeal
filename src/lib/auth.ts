@@ -5,10 +5,11 @@
 import NextAuth from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import { PrismaAdapter } from "@auth/prisma-adapter";
-import { UserRole } from "@prisma/client";
+import { AccountState, UserRole } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { db } from "./db";
 import { consumeRateLimit } from "./rate-limit";
+import { hasAdminRole } from "./rbac";
 
 const LOGIN_ATTEMPT_LIMIT = 10;
 const LOGIN_ATTEMPT_WINDOW_MS = 15 * 60 * 1000;
@@ -39,7 +40,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
                     request?.headers?.get("x-real-ip") ||
                     "unknown";
 
-                const rateLimit = consumeRateLimit({
+                const rateLimit = await consumeRateLimit({
                     key: `login:${email}:${ip}`,
                     limit: LOGIN_ATTEMPT_LIMIT,
                     windowMs: LOGIN_ATTEMPT_WINDOW_MS,
@@ -56,9 +57,14 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
                     return null;
                 }
 
+                const hasVerifiedEmail = Boolean(user.emailVerified);
+                if (hasAdminRole(user.role) && !hasVerifiedEmail) {
+                    return null;
+                }
+
                 const enforceEmailVerification =
                     process.env.ENFORCE_EMAIL_VERIFICATION === "1";
-                if (enforceEmailVerification && !user.emailVerified) {
+                if (enforceEmailVerification && !hasVerifiedEmail) {
                     return null;
                 }
 
@@ -70,6 +76,15 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
                 if (!isPasswordValid) {
                     return null;
                 }
+
+                if ((user.accountState ?? AccountState.ACTIVE) !== AccountState.ACTIVE) {
+                    return null;
+                }
+
+                await db.user.update({
+                    where: { id: user.id },
+                    data: { lastLoginAt: new Date() },
+                });
 
                 return {
                     id: user.id,
@@ -87,10 +102,63 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
                 token.id = user.id!;
                 token.role = user.role as UserRole | undefined;
             }
+
+            if (typeof token.id !== "string" || token.id.length === 0) {
+                return token;
+            }
+
+            const currentUser = await db.user.findUnique({
+                where: { id: token.id },
+                select: {
+                    id: true,
+                    role: true,
+                    accountState: true,
+                    emailVerified: true,
+                },
+            });
+
+            if (!currentUser) {
+                token.id = undefined;
+                token.role = undefined;
+                token.blocked = true;
+                token.blockedReason = "USER_NOT_FOUND";
+                token.accountState = undefined;
+                token.emailVerifiedAt = undefined;
+                return token;
+            }
+
+            const requiresVerifiedAdminEmail =
+                hasAdminRole(currentUser.role) && !currentUser.emailVerified;
+            const blocked =
+                currentUser.accountState !== AccountState.ACTIVE ||
+                requiresVerifiedAdminEmail;
+
+            token.role = currentUser.role;
+            token.accountState = currentUser.accountState;
+            token.emailVerifiedAt = currentUser.emailVerified
+                ? currentUser.emailVerified.toISOString()
+                : undefined;
+            token.blocked = blocked;
+            token.blockedReason = blocked
+                ? currentUser.accountState !== AccountState.ACTIVE
+                    ? "ACCOUNT_INACTIVE"
+                    : "EMAIL_UNVERIFIED_FOR_ADMIN"
+                : undefined;
+
             return token;
         },
         async session({ session, token }) {
             if (session.user) {
+                if (
+                    token.blocked ||
+                    typeof token.id !== "string" ||
+                    token.id.length === 0
+                ) {
+                    session.user.id = "";
+                    session.user.role = undefined;
+                    return session;
+                }
+
                 if (typeof token.id === "string") {
                     session.user.id = token.id;
                 }
@@ -105,3 +173,4 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         },
     },
 });
+

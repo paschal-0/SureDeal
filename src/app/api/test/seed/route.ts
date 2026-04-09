@@ -3,6 +3,16 @@ import bcrypt from "bcryptjs";
 import { PrismaClient } from "@prisma/client";
 import { generateReference } from "@/lib/utils";
 
+function isSeedRouteAuthorized(req: NextRequest) {
+  const configuredKey = process.env.TEST_SEED_API_KEY;
+  if (!configuredKey) {
+    return true;
+  }
+
+  const supplied = req.headers.get("x-test-seed-key");
+  return supplied === configuredKey;
+}
+
 function uid(prefix: string) {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -12,7 +22,7 @@ async function upsertTestUser(input: {
   email: string;
   name: string;
   password: string;
-  role: "BUYER" | "SELLER" | "ADMIN";
+  role: "BUYER" | "SELLER" | "ADMIN" | "SUPER_ADMIN" | "TRUST_ADMIN" | "OPS_ADMIN";
   bankName?: string;
   bankCode?: string;
   bankAccountNo?: string;
@@ -60,8 +70,16 @@ async function waitForDatabaseReady(prisma: PrismaClient) {
 }
 
 export async function POST(req: NextRequest) {
+  if (process.env.NODE_ENV === "production") {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+
   if (process.env.ENABLE_TEST_SEED_ROUTES !== "1") {
     return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+
+  if (!isSeedRouteAuthorized(req)) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
   const prisma = new PrismaClient();

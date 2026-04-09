@@ -1,4 +1,4 @@
-# SureDeal — Escrow Fintech Platform: Refined Project Blueprint & Implementation Plan
+﻿# SureDeal — Escrow Fintech Platform: Refined Project Blueprint & Implementation Plan
 
 > A trust-first escrow platform that eliminates fraud in online transactions by holding funds securely until both parties fulfill their obligations.
 
@@ -36,12 +36,12 @@ The original idea sheet is excellent as a technical architecture reference. This
 ## Core User Flow
 
 ```
-Buyer creates escrow → System generates payment link → Buyer pays →
-Funds held in SureDeal → Seller delivers → Buyer confirms →
+Buyer creates escrow ? System generates payment link ? Buyer pays ?
+Funds held in SureDeal ? Seller delivers ? Buyer confirms ?
 Funds released to Seller (minus fee)
 ```
 
-**Dispute path:** If buyer is unhappy → Opens dispute → Evidence uploaded → Admin reviews → Decision (refund or release).
+**Dispute path:** If buyer is unhappy ? Opens dispute ? Evidence uploaded ? Admin reviews ? Decision (refund or release).
 
 ---
 
@@ -49,12 +49,12 @@ Funds released to Seller (minus fee)
 
 | Layer | Technology | Why |
 |---|---|---|
-| **Frontend** | Next.js 14 (App Router) + TypeScript | SSR, great DX, easy deployment |
+| **Frontend** | Next.js 16 (App Router) + TypeScript | SSR, great DX, easy deployment |
 | **Styling** | Tailwind CSS + shadcn/ui | Beautiful components, fast iteration |
 | **Backend API** | Next.js API Routes (initially) | Monorepo simplicity for MVP |
 | **Database** | PostgreSQL (via Supabase or Neon) | Reliable, great for financial data |
 | **ORM** | Prisma | Type-safe DB access |
-| **Auth** | NextAuth.js (Auth.js v5) | Email/phone + OAuth |
+| **Auth** | NextAuth.js (Auth.js v5) | Credentials + signup email OTP (phone OTP/OAuth deferred) |
 | **Payments** | Paystack / Flutterwave | Nigerian PSP — cards, bank transfer, USSD |
 | **File Storage** | Cloudinary or S3 | Evidence uploads for disputes |
 | **Email/SMS** | Resend (email) + Termii (SMS) | Notifications & OTP |
@@ -69,32 +69,32 @@ Funds released to Seller (minus fee)
 > For MVP, we use a **modular monolith** (Next.js full-stack) instead of microservices. This keeps development fast and deployment simple. Services are separated by module/folder, not by network boundary. We can extract services later when scale demands it.
 
 ```
-┌─────────────────────────────────────────────┐
-│               Next.js Application            │
-│  ┌──────────┐ ┌──────────┐ ┌──────────────┐ │
-│  │  Pages/   │ │  API     │ │  Server      │ │
-│  │  UI       │ │  Routes  │ │  Actions     │ │
-│  └──────────┘ └──────────┘ └──────────────┘ │
-│  ┌──────────────────────────────────────────┐│
-│  │           Core Modules                    ││
-│  │  ┌────────┐ ┌─────────┐ ┌────────────┐  ││
-│  │  │ Escrow │ │ Ledger  │ │  Payments  │  ││
-│  │  │ Engine │ │ Service │ │  Adapter   │  ││
-│  │  └────────┘ └─────────┘ └────────────┘  ││
-│  │  ┌────────┐ ┌─────────┐ ┌────────────┐  ││
-│  │  │Dispute │ │  Auth/  │ │ Notifica-  │  ││
-│  │  │Manager │ │  KYC    │ │   tions    │  ││
-│  │  └────────┘ └─────────┘ └────────────┘  ││
-│  └──────────────────────────────────────────┘│
-│  ┌──────────────────────────────────────────┐│
-│  │  Prisma ORM → PostgreSQL                 ││
-│  └──────────────────────────────────────────┘│
-└─────────────────────────────────────────────┘
-         │                    │
-    ┌────┴────┐          ┌────┴────┐
-    │Paystack │          │   S3/   │
-    │  API    │          │  Cloud  │
-    └─────────┘          └─────────┘
++---------------------------------------------+
+¦               Next.js Application            ¦
+¦  +----------+ +----------+ +--------------+ ¦
+¦  ¦  Pages/   ¦ ¦  API     ¦ ¦  Server      ¦ ¦
+¦  ¦  UI       ¦ ¦  Routes  ¦ ¦  Actions     ¦ ¦
+¦  +----------+ +----------+ +--------------+ ¦
+¦  +------------------------------------------+¦
+¦  ¦           Core Modules                    ¦¦
+¦  ¦  +--------+ +---------+ +------------+  ¦¦
+¦  ¦  ¦ Escrow ¦ ¦ Ledger  ¦ ¦  Payments  ¦  ¦¦
+¦  ¦  ¦ Engine ¦ ¦ Service ¦ ¦  Adapter   ¦  ¦¦
+¦  ¦  +--------+ +---------+ +------------+  ¦¦
+¦  ¦  +--------+ +---------+ +------------+  ¦¦
+¦  ¦  ¦Dispute ¦ ¦  Auth/  ¦ ¦ Notifica-  ¦  ¦¦
+¦  ¦  ¦Manager ¦ ¦  KYC    ¦ ¦   tions    ¦  ¦¦
+¦  ¦  +--------+ +---------+ +------------+  ¦¦
+¦  +------------------------------------------+¦
+¦  +------------------------------------------+¦
+¦  ¦  Prisma ORM ? PostgreSQL                 ¦¦
+¦  +------------------------------------------+¦
++---------------------------------------------+
+         ¦                    ¦
+    +---------+          +---------+
+    ¦Paystack ¦          ¦   S3/   ¦
+    ¦  API    ¦          ¦  Cloud  ¦
+    +---------+          +---------+
 ```
 
 ---
@@ -111,7 +111,7 @@ Funds released to Seller (minus fee)
 
 ### Financial
 - `Transaction` — id, escrowId, type (FUNDING/RELEASE/REFUND/FEE), amount, currency, reference, status, createdAt, metadata
-- `Wallet` — id, userId, balance, currency, ledgerBalance (derived), createdAt
+- Reconciliation/audit records for provider-event tracking, exception recovery, and settlement/refund traceability
 
 ### Disputes
 - `Dispute` — id, escrowId, openedBy, reason (enum), description, status, adminDecision, resolvedAt, createdAt
@@ -145,10 +145,10 @@ stateDiagram-v2
 ```
 
 **Key transitions:**
-- `CREATED → AWAITING_PAYMENT` — automatic when escrow is created
-- `AWAITING_PAYMENT → FUNDED` — triggered by Paystack webhook
-- `DELIVERED → COMPLETED` — buyer confirms (or auto-confirm after N days)
-- `COMPLETED → SETTLED` — background job initiates payout
+- `CREATED ? AWAITING_PAYMENT` — automatic when escrow is created
+- `AWAITING_PAYMENT ? FUNDED` — triggered by Paystack webhook
+- `DELIVERED ? COMPLETED` — buyer confirms (or auto-confirm after N days)
+- `COMPLETED ? SETTLED` — background job initiates payout
 - Auto-timeout: if buyer doesn't confirm within X days after delivery, auto-release
 
 ---
@@ -158,7 +158,7 @@ stateDiagram-v2
 | Screen | Description |
 |---|---|
 | **Landing Page** | Hero explaining escrow, trust badges, how-it-works, CTA |
-| **Sign Up / Login** | Email + phone OTP, Google OAuth |
+| **Sign Up / Login** | Credentials + email OTP verification (phone OTP/OAuth planned) |
 | **Dashboard** | Overview of active escrows, recent transactions, balance |
 | **Create Escrow** | Form: title, amount, seller info, description, deadline |
 | **Escrow Detail** | Status timeline, actions (fund/confirm/dispute), chat-like notes |
@@ -173,9 +173,9 @@ stateDiagram-v2
 
 | Transaction Size | Fee | Minimum |
 |---|---|---|
-| ₦0 – ₦50,000 | 2.5% | ₦250 |
-| ₦50,001 – ₦500,000 | 2.0% | — |
-| ₦500,001+ | 1.5% | — |
+| ?0 – ?50,000 | 2.5% | ?250 |
+| ?50,001 – ?500,000 | 2.0% | — |
+| ?500,001+ | 1.5% | — |
 
 Fees are deducted from the **seller's payout** at release time. Buyer pays the full amount. Refunds return the full amount to the buyer (SureDeal absorbs the payment gateway fee on refunds to build trust).
 
@@ -183,8 +183,8 @@ Fees are deducted from the **seller's payout** at release time. Buyer pays the f
 
 ## Security & Compliance (MVP-Appropriate)
 
-- **Auth**: Email/phone verification, bcrypt password hashing, JWT sessions
-- **KYC**: BVN verification via a KYC provider (e.g., Smile ID, Dojah) for transactions above ₦100,000
+- **Auth**: Credentials auth, email OTP verification at signup, bcrypt password hashing, JWT sessions
+- **KYC**: Threshold-based gating + admin review in MVP; automated BVN provider integration is a planned expansion
 - **Data**: PII encrypted at rest (Supabase handles this), HTTPS everywhere
 - **Webhooks**: Paystack webhook signature verification
 - **RBAC**: Admin-only routes protected by middleware
@@ -197,13 +197,14 @@ Fees are deducted from the **seller's payout** at release time. Buyer pays the f
 ### Phase 1 — Project Setup & Core Infrastructure
 
 #### [NEW] Project scaffolding
-- Initialize Next.js 14 project with TypeScript, Tailwind CSS, ESLint
+- Initialize Next.js 16 project with TypeScript, Tailwind CSS, ESLint
 - Set up project folder structure (`/src/app`, `/src/lib`, `/src/components`, `/src/modules`)
 - Configure Prisma with PostgreSQL connection
 - Set up environment variables template
 
 #### [NEW] [prisma/schema.prisma](file:///c:/Users/LENOVO/Documents/SureDeal/prisma/schema.prisma)
-- Define all data models: User, Escrow, EscrowStatusHistory, Transaction, Wallet, Dispute, Evidence, Notification
+- Define core data models: User, Escrow, EscrowStatusHistory, Transaction, Dispute, Evidence, Notification
+- Extend with operations/governance models: WebhookEvent, EscrowInvite, AdminInvitation, AdminAuditLog
 - Define enums: EscrowStatus, TransactionType, DisputeReason, UserRole, KycStatus
 
 #### [NEW] [src/lib/escrow-engine.ts](file:///c:/Users/LENOVO/Documents/SureDeal/src/lib/escrow-engine.ts)
@@ -215,9 +216,9 @@ Fees are deducted from the **seller's payout** at release time. Buyer pays the f
 - Paystack integration: initialize transaction, verify payment, initiate transfer
 - Webhook handler with signature verification
 
-#### [NEW] [src/lib/ledger.ts](file:///c:/Users/LENOVO/Documents/SureDeal/src/lib/ledger.ts)
-- Transaction recording: fund, release, refund, fee deduction
-- Balance calculation from transaction history
+#### [NEW] [src/lib/reconciliation.ts](file:///c:/Users/LENOVO/Documents/SureDeal/src/lib/reconciliation.ts)
+- Reconciliation pass for funding/payout/refund mismatches
+- Exception reporting + recovery hooks for operator action
 
 ---
 
@@ -251,55 +252,11 @@ Fees are deducted from the **seller's payout** at release time. Buyer pays the f
 
 ---
 
-## User Review Required
+## Plan Alignment Notes
 
 > [!IMPORTANT]
-> **Tech stack confirmation**: This plan uses **Next.js + Tailwind + shadcn/ui + Prisma + PostgreSQL**. If you prefer a different stack (e.g., separate backend in NestJS/Go, different CSS framework), please let me know before I start building.
+> **Current stack alignment**: Runtime is **Next.js + Tailwind + shadcn/ui + Prisma + PostgreSQL**, consistent with this blueprint direction.
 
 > [!IMPORTANT]
-> **Payment provider**: Plan assumes **Paystack** as the primary PSP. Confirm if this is correct or if you prefer Flutterwave or another provider.
+> **Payment provider alignment**: Runtime uses **Paystack** as primary PSP, with provider-agnostic extension still possible later.
 
-> [!IMPORTANT]
-> **Database hosting**: Plan suggests **Supabase** (free tier) or **Neon** for PostgreSQL. Do you have a preference, or do you want to use a self-hosted database?
-
-> [!IMPORTANT]
-> **Scope**: This implementation plan covers the **MVP web app** (user-facing + admin). The public developer API (for marketplace embedding) is deferred to Phase 2 of the roadmap. Is this acceptable?
-
----
-
-## Verification Plan
-
-### Automated Tests
-- **Unit tests** for the escrow state machine (`escrow-engine.ts`) — test all valid transitions, reject invalid ones
-- **Unit tests** for fee calculation logic
-- **Integration tests** for API routes using a test database
-- Run with: `npm test` (using Vitest or Jest)
-
-### Browser Tests
-- After building the frontend, use the browser tool to verify:
-  - Landing page renders correctly with all sections
-  - Sign-up/login flow works
-  - Escrow creation form submits and shows confirmation
-  - Dashboard displays escrow cards with correct status
-  - Admin panel loads and shows dispute queue
-
-### Manual Verification
-- Walk through the complete escrow flow end-to-end in the browser
-- Test Paystack integration in sandbox/test mode
-- Verify webhook handling with Paystack test webhooks
-- Test dispute flow: open dispute → upload evidence → admin resolves
-
----
-
-## MVP Roadmap (Revised)
-
-| Phase | Duration | Deliverables |
-|---|---|---|
-| **Phase 1: Core** | 2–3 weeks | Auth, escrow CRUD, payment integration, basic UI, admin panel |
-| **Phase 2: Polish** | 1–2 weeks | Notifications, KYC integration, dispute workflow, responsive UI |
-| **Phase 3: Launch** | 1 week | Deploy to Vercel, production database, monitoring, landing page SEO |
-| **Phase 4: Growth** | Ongoing | Public API, webhooks for partners, multi-currency, mobile app |
-
----
-
-*Ready to build. Awaiting your approval to proceed with implementation.*

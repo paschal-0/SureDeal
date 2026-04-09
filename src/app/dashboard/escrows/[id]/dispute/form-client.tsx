@@ -1,32 +1,47 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, Loader2, Paperclip } from "lucide-react";
+import {
+  Loader2,
+  UploadCloud,
+  Verified,
+  X,
+  ChevronDown,
+  Image as ImageIcon,
+} from "lucide-react";
 import {
   MAX_EVIDENCE_FILE_SIZE_BYTES,
   MAX_EVIDENCE_FILES_PER_DISPUTE,
 } from "@/lib/evidence-config";
 
 const DISPUTE_REASONS = [
-  { value: "NON_DELIVERY", label: "Non-delivery" },
-  { value: "NOT_AS_DESCRIBED", label: "Not as described" },
-  { value: "DAMAGED", label: "Damaged item/service quality issue" },
-  { value: "FRAUD", label: "Fraud or suspicious activity" },
-  { value: "CHARGEBACK", label: "Chargeback related" },
-  { value: "OTHER", label: "Other" },
+  { value: "NON_DELIVERY", label: "Item not delivered" },
+  { value: "NOT_AS_DESCRIBED", label: "Item not as described (Damaged/Wrong)" },
+  { value: "DAMAGED", label: "Missing essential parts/accessories" },
+  { value: "FRAUD", label: "Authenticity concerns" },
+  { value: "CHARGEBACK", label: "Chargeback related issue" },
+  { value: "OTHER", label: "Other technical issue" },
 ];
 
 export function DisputeForm({ escrowId }: { escrowId: string }) {
   const router = useRouter();
-  const [reason, setReason] = useState("NON_DELIVERY");
+  const [reason, setReason] = useState("");
   const [description, setDescription] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
+  const validLength = description.trim().length >= 100;
+  const totalTooLarge = files.filter((file) => file.size > MAX_EVIDENCE_FILE_SIZE_BYTES).length;
+  const canSubmit = reason.length > 0 && validLength && totalTooLarge === 0;
+
+  const remainingChars = useMemo(() => Math.max(0, 100 - description.trim().length), [description]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canSubmit) return;
+
     setLoading(true);
     setError("");
 
@@ -49,13 +64,10 @@ export function DisputeForm({ escrowId }: { escrowId: string }) {
         const payload = new FormData();
         payload.append("file", file);
 
-        const uploadResponse = await fetch(
-          `/api/disputes/${data.dispute.id}/evidence`,
-          {
-            method: "POST",
-            body: payload,
-          }
-        );
+        const uploadResponse = await fetch(`/api/disputes/${data.dispute.id}/evidence`, {
+          method: "POST",
+          body: payload,
+        });
 
         if (!uploadResponse.ok) {
           const uploadData = await uploadResponse.json().catch(() => ({}));
@@ -64,11 +76,7 @@ export function DisputeForm({ escrowId }: { escrowId: string }) {
       }
 
       if (uploadedErrors.length > 0) {
-        setError(
-          `Dispute opened, but some evidence files failed to upload: ${uploadedErrors.join(
-            ", "
-          )}`
-        );
+        setError(`Dispute opened, but some files failed to upload: ${uploadedErrors.join(", ")}`);
       }
 
       router.push(`/dashboard/escrows/${escrowId}`);
@@ -80,105 +88,145 @@ export function DisputeForm({ escrowId }: { escrowId: string }) {
   };
 
   return (
-    <form onSubmit={handleSubmit} className="glass-card p-6 space-y-5">
-      <div className="flex items-center gap-2">
-        <AlertTriangle className="w-5 h-5 text-sd-warning" />
-        <h2 className="text-lg font-semibold">Open Dispute</h2>
-      </div>
-
-      {error && (
-        <div className="p-3 rounded-lg bg-sd-danger/10 border border-sd-danger/20 text-sd-danger text-sm">
+    <form
+      onSubmit={handleSubmit}
+      className="rounded-[32px] bg-white dark:bg-[#111A42] p-8 shadow-[0_20px_50px_rgba(25,28,24,0.03)] md:p-12"
+    >
+      {error ? (
+        <div className="mb-6 rounded-xl border border-[#BA1A1A]/20 bg-[#FFDAD6] p-3 text-sm text-[#93000A]">
           {error}
         </div>
-      )}
+      ) : null}
 
-      <div>
-        <label className="block text-sm font-medium mb-2">Reason</label>
-        <select
-          value={reason}
-          onChange={(e) => setReason(e.target.value)}
-          className="input-field"
-          required
-        >
-          {DISPUTE_REASONS.map((item) => (
-            <option key={item.value} value={item.value}>
-              {item.label}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      <div>
-        <label className="block text-sm font-medium mb-2">
-          Describe the issue
-        </label>
-        <textarea
-          className="input-field min-h-[140px] resize-y"
-          value={description}
-          onChange={(e) => setDescription(e.target.value)}
-          placeholder="Explain exactly what happened. Include timelines, agreement terms, and what resolution you expect."
-          minLength={20}
-          maxLength={5000}
-          required
-        />
-        <p className="text-xs text-sd-text-muted mt-1">
-          Minimum 20 characters. Be specific for faster resolution.
-        </p>
-      </div>
-
-      <div>
-        <label className="block text-sm font-medium mb-2">Evidence Files</label>
-        <label className="input-field flex items-center gap-2 cursor-pointer">
-          <Paperclip className="w-4 h-4 text-sd-text-muted" />
-          <span className="text-sm text-sd-text-muted">
-            Upload PDFs, images, or text files
-          </span>
-          <input
-            type="file"
-            className="hidden"
-            multiple
-            onChange={(event) => {
-              const picked = Array.from(event.target.files || []);
-              const limited = picked.slice(0, MAX_EVIDENCE_FILES_PER_DISPUTE);
-              setFiles(limited);
-            }}
-          />
-        </label>
-        {files.length > 0 && (
-          <div className="mt-2 space-y-1">
-            {files.map((file) => {
-              const tooLarge = file.size > MAX_EVIDENCE_FILE_SIZE_BYTES;
-              return (
-                <p
-                  key={`${file.name}-${file.size}`}
-                  className={`text-xs ${
-                    tooLarge ? "text-sd-danger" : "text-sd-text-muted"
-                  }`}
-                >
-                  {file.name} ({Math.ceil(file.size / 1024)} KB)
-                  {tooLarge ? " - exceeds size limit" : ""}
-                </p>
-              );
-            })}
+      <div className="space-y-10">
+        <div className="space-y-4">
+          <label htmlFor="reason" className="font-headline text-3xl font-bold tracking-tight md:text-lg">
+            Nature of Dispute
+          </label>
+          <div className="relative">
+            <select
+              id="reason"
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              className="w-full appearance-none rounded-[24px] border-none bg-[#EDEFE8] dark:bg-[#111A42] p-5 pr-12 font-medium text-[#191C18] dark:text-[#EFF2EB] focus:ring-2 focus:ring-[#C8F542]"
+              required
+            >
+              <option value="" disabled>
+                Select a primary reason...
+              </option>
+              {DISPUTE_REASONS.map((item) => (
+                <option key={item.value} value={item.value}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+            <ChevronDown className="pointer-events-none absolute right-5 top-1/2 h-5 w-5 -translate-y-1/2 text-[#747963] dark:text-[#8B97B5]" />
           </div>
-        )}
-        <p className="text-xs text-sd-text-muted mt-1">
-          Up to {MAX_EVIDENCE_FILES_PER_DISPUTE} files, max{" "}
-          {Math.round(MAX_EVIDENCE_FILE_SIZE_BYTES / (1024 * 1024))}MB each.
-        </p>
-      </div>
+        </div>
 
-      <button
-        type="submit"
-        disabled={loading}
-        className="btn-primary justify-center w-full"
-      >
-        {loading ? (
-          <Loader2 className="w-4 h-4 animate-spin" />
-        ) : (
-          "Submit Dispute"
-        )}
-      </button>
+        <div className="space-y-4">
+          <div className="flex items-baseline justify-between">
+            <label
+              htmlFor="description"
+              className="font-headline text-3xl font-bold tracking-tight md:text-lg"
+            >
+              Detailed Description
+            </label>
+            <span className="font-mono text-xs text-[#747963] dark:text-[#8B97B5]">
+              {remainingChars > 0 ? `Min. 100 characters (${remainingChars} left)` : "Min. 100 characters"}
+            </span>
+          </div>
+          <textarea
+            id="description"
+            className="min-h-[220px] w-full resize-none rounded-[28px] border-none bg-[#EDEFE8] dark:bg-[#111A42] p-5 font-medium text-[#191C18] dark:text-[#EFF2EB] placeholder:text-[#747963] dark:text-[#8B97B5] focus:ring-2 focus:ring-[#C8F542]"
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="Describe the issue in detail, including your attempts to resolve it with the counterparty..."
+            maxLength={5000}
+            required
+          />
+        </div>
+
+        <div className="space-y-4">
+          <label className="font-headline text-3xl font-bold tracking-tight md:text-lg">
+            Supporting Evidence
+          </label>
+
+          <label className="group flex cursor-pointer flex-col items-center justify-center gap-4 rounded-[28px] border-2 border-dashed border-[#C4C9AF] dark:border-[#2A3550] p-10 text-center transition-colors hover:bg-[#F2F4ED] dark:bg-[#0B1227]">
+            <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[#C8F542]/30 text-[#4F6600] transition-transform group-hover:scale-110">
+              <UploadCloud className="h-8 w-8" />
+            </div>
+            <div>
+              <p className="font-bold text-[#191C18] dark:text-[#EFF2EB]">Click to upload or drag and drop</p>
+              <p className="text-sm text-[#747963] dark:text-[#8B97B5]">
+                PDF, PNG, or JPG (Max {Math.round(MAX_EVIDENCE_FILE_SIZE_BYTES / (1024 * 1024))}
+                MB per file)
+              </p>
+            </div>
+            <input
+              type="file"
+              className="hidden"
+              multiple
+              onChange={(event) => {
+                const picked = Array.from(event.target.files || []);
+                const limited = picked.slice(0, MAX_EVIDENCE_FILES_PER_DISPUTE);
+                setFiles(limited);
+              }}
+            />
+          </label>
+
+          {files.length > 0 ? (
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              {files.map((file, index) => {
+                const tooLarge = file.size > MAX_EVIDENCE_FILE_SIZE_BYTES;
+                return (
+                  <div
+                    key={`${file.name}-${file.size}-${index}`}
+                    className="flex items-center justify-between rounded-full bg-[#EDEFE8] dark:bg-[#111A42] px-4 py-3"
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <ImageIcon className={`h-4 w-4 ${tooLarge ? "text-[#BA1A1A]" : "text-[#006C52]"}`} />
+                      <span
+                        className={`truncate font-mono text-xs font-medium ${
+                          tooLarge ? "text-[#BA1A1A]" : "text-[#191C18] dark:text-[#EFF2EB]"
+                        }`}
+                      >
+                        {file.name}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setFiles((prev) => prev.filter((_, i) => i !== index))}
+                      className="text-[#747963] dark:text-[#8B97B5] transition-colors hover:text-[#BA1A1A]"
+                      aria-label={`Remove ${file.name}`}
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
+        </div>
+
+        <div className="flex flex-col items-center justify-between gap-6 border-t border-[#C4C9AF] dark:border-[#2A3550]/20 pt-6 md:flex-row">
+          <div className="flex items-center gap-2">
+            <Verified className="h-5 w-5 text-[#3ECFA5]" />
+            <span className="font-label text-xs font-semibold uppercase tracking-[0.2em] text-[#747963] dark:text-[#8B97B5]">
+              Encrypted Resolution Flow
+            </span>
+          </div>
+
+          <button
+            type="submit"
+            disabled={loading || !canSubmit}
+            className="w-full rounded-full bg-[#C8F542] px-10 py-5 font-headline text-lg font-extrabold text-[#566E00] shadow-lg shadow-[#C8F542]/20 transition-all duration-300 active:scale-95 disabled:cursor-not-allowed disabled:opacity-60 md:w-auto"
+          >
+            {loading ? <Loader2 className="mx-auto h-5 w-5 animate-spin" /> : "Submit Dispute"}
+          </button>
+        </div>
+      </div>
     </form>
   );
 }
+

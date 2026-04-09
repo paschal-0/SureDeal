@@ -1,6 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { hasAdminPermission } from "@/lib/rbac";
+
+function parseDateFilter(value: string | null, endOfDay: boolean) {
+  if (!value) return undefined;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+
+  const parsed = new Date(
+    endOfDay ? `${value}T23:59:59.999Z` : `${value}T00:00:00.000Z`
+  );
+  if (Number.isNaN(parsed.getTime())) return null;
+  return parsed;
+}
 
 export async function GET(req: NextRequest) {
   try {
@@ -9,7 +22,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    if (session.user.role !== "ADMIN") {
+    if (!hasAdminPermission(session.user.role, "AUDIT_READ")) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
@@ -19,12 +32,46 @@ export async function GET(req: NextRequest) {
     const limit = Number.isFinite(rawLimit)
       ? Math.min(Math.max(rawLimit, 1), 100)
       : 20;
-    const action = searchParams.get("action") || undefined;
-    const actorId = searchParams.get("actorId") || undefined;
+    const action = searchParams.get("action")?.trim() || undefined;
+    const actorId = searchParams.get("actorId")?.trim() || undefined;
+    const targetType = searchParams.get("targetType")?.trim() || undefined;
+    const q = searchParams.get("q")?.trim().slice(0, 80) || undefined;
+    const fromDate = parseDateFilter(searchParams.get("from"), false);
+    const toDate = parseDateFilter(searchParams.get("to"), true);
+    const hasInvalidDate =
+      (Boolean(searchParams.get("from")) && !fromDate) ||
+      (Boolean(searchParams.get("to")) && !toDate) ||
+      Boolean(fromDate && toDate && fromDate > toDate);
 
-    const where = {
+    const where: Prisma.AdminAuditLogWhereInput = {
       ...(action ? { action } : {}),
       ...(actorId ? { actorId } : {}),
+      ...(targetType ? { targetType } : {}),
+      ...(!hasInvalidDate && (fromDate || toDate)
+        ? {
+            createdAt: {
+              ...(fromDate ? { gte: fromDate } : {}),
+              ...(toDate ? { lte: toDate } : {}),
+            },
+          }
+        : {}),
+      ...(q
+        ? {
+            OR: [
+              { action: { contains: q, mode: "insensitive" } },
+              { targetType: { contains: q, mode: "insensitive" } },
+              { targetId: { contains: q, mode: "insensitive" } },
+              {
+                actor: {
+                  OR: [
+                    { name: { contains: q, mode: "insensitive" } },
+                    { email: { contains: q, mode: "insensitive" } },
+                  ],
+                },
+              },
+            ],
+          }
+        : {}),
     };
 
     const skip = (page - 1) * limit;
@@ -52,7 +99,8 @@ export async function GET(req: NextRequest) {
       logs,
       total,
       page,
-      totalPages: Math.ceil(total / limit),
+      totalPages: Math.max(1, Math.ceil(total / limit)),
+      ...(hasInvalidDate ? { warning: "Invalid date filter ignored." } : {}),
     });
   } catch (error) {
     console.error("Admin audit logs list error:", error);
@@ -62,4 +110,3 @@ export async function GET(req: NextRequest) {
     );
   }
 }
-

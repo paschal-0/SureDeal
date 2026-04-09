@@ -8,6 +8,7 @@ generator client {
 datasource db {
   provider = "postgresql"
   url      = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
 }
 
 // ============================================================
@@ -18,6 +19,9 @@ enum UserRole {
   BUYER
   SELLER
   ADMIN
+  SUPER_ADMIN
+  TRUST_ADMIN
+  OPS_ADMIN
 }
 
 enum KycStatus {
@@ -25,6 +29,36 @@ enum KycStatus {
   PENDING
   VERIFIED
   REJECTED
+}
+
+enum AccountState {
+  ACTIVE
+  SUSPENDED
+  BANNED
+}
+
+enum SecurityReviewStatus {
+  PENDING
+  COMPLETED
+}
+
+enum AdminInvitationStatus {
+  PENDING
+  ACCEPTED
+  REVOKED
+  EXPIRED
+}
+
+enum EscrowInviteStatus {
+  PENDING
+  ACCEPTED
+  CANCELLED
+  EXPIRED
+}
+
+enum EscrowInitiatorRole {
+  BUYER
+  SELLER
 }
 
 model User {
@@ -36,6 +70,10 @@ model User {
   image          String?
   role           UserRole  @default(BUYER)
   kycStatus      KycStatus @default(NONE)
+  accountState   AccountState @default(ACTIVE)
+  securityReviewStatus SecurityReviewStatus @default(PENDING)
+  securityReviewCompletedAt DateTime?
+  lastLoginAt    DateTime?
   bvn            String?
   bankName       String?
   bankAccountNo  String?
@@ -51,12 +89,19 @@ model User {
   escrowsAsBuyer  Escrow[] @relation("BuyerEscrows")
   escrowsAsSeller Escrow[] @relation("SellerEscrows")
   disputesOpened  Dispute[] @relation("DisputeOpener")
+  assignedDisputes Dispute[] @relation("DisputeAssignee")
   evidenceUploaded Evidence[]
   notifications   Notification[]
   transactions    Transaction[]
+  escrowNotes     EscrowNote[]
   statusChanges   EscrowStatusHistory[]
   notificationPreference NotificationPreference?
   adminAuditLogs  AdminAuditLog[] @relation("AdminAuditActor")
+  adminInvitationsSent AdminInvitation[] @relation("AdminInvitationsSent")
+  adminInvitationsAccepted AdminInvitation[] @relation("AdminInvitationsAccepted")
+  adminInvitationsRevoked AdminInvitation[] @relation("AdminInvitationsRevoked")
+  escrowInvitesInitiated EscrowInvite[] @relation("EscrowInvitesInitiated")
+  escrowInvitesClaimed EscrowInvite[] @relation("EscrowInvitesClaimed")
 
   @@map("users")
 }
@@ -77,6 +122,38 @@ model AdminAuditLog {
   @@index([action])
   @@index([createdAt])
   @@map("admin_audit_logs")
+}
+
+model AdminInvitation {
+  id            String                @id @default(cuid())
+  inviteeEmail  String
+  targetRole    UserRole
+  tokenHash     String                @unique
+  status        AdminInvitationStatus @default(PENDING)
+  expiresAt     DateTime?
+  message       String?               @db.Text
+
+  invitedById   String
+  invitedBy     User                  @relation("AdminInvitationsSent", fields: [invitedById], references: [id], onDelete: Restrict)
+
+  acceptedById  String?
+  acceptedBy    User?                 @relation("AdminInvitationsAccepted", fields: [acceptedById], references: [id], onDelete: SetNull)
+  acceptedAt    DateTime?
+
+  revokedById   String?
+  revokedBy     User?                 @relation("AdminInvitationsRevoked", fields: [revokedById], references: [id], onDelete: SetNull)
+  revokedAt     DateTime?
+
+  lastSentAt    DateTime              @default(now())
+  sendCount     Int                   @default(1)
+  createdAt     DateTime              @default(now())
+  updatedAt     DateTime              @updatedAt
+
+  @@index([inviteeEmail])
+  @@index([status, createdAt])
+  @@index([targetRole, status])
+  @@index([expiresAt])
+  @@map("admin_invitations")
 }
 
 model NotificationPreference {
@@ -196,11 +273,56 @@ model Escrow {
   statusHistory   EscrowStatusHistory[]
   transactions    Transaction[]
   disputes        Dispute[]
+  notes           EscrowNote[]
 
   @@index([buyerId])
   @@index([sellerId])
   @@index([status])
   @@map("escrows")
+}
+
+model EscrowInvite {
+  id                String             @id @default(cuid())
+  initiatorId       String
+  initiator         User               @relation("EscrowInvitesInitiated", fields: [initiatorId], references: [id], onDelete: Cascade)
+  initiatorRole     EscrowInitiatorRole
+  counterpartyEmail String
+  title             String
+  description       String?            @db.Text
+  amount            BigInt
+  currency          String             @default("NGN")
+  category          EscrowCategory     @default(PRODUCT)
+  inspectionPeriod  Int                @default(3)
+  deliveryDeadline  DateTime?
+  status            EscrowInviteStatus @default(PENDING)
+  expiresAt         DateTime?
+  lastSentAt        DateTime           @default(now())
+  sendCount         Int                @default(1)
+  claimedById       String?
+  claimedBy         User?              @relation("EscrowInvitesClaimed", fields: [claimedById], references: [id], onDelete: SetNull)
+  claimedAt         DateTime?
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+
+  @@index([counterpartyEmail, status])
+  @@index([initiatorId, status, createdAt])
+  @@index([expiresAt])
+  @@map("escrow_invites")
+}
+
+model EscrowNote {
+  id        String   @id @default(cuid())
+  escrowId  String
+  escrow    Escrow   @relation(fields: [escrowId], references: [id], onDelete: Cascade)
+  authorId  String
+  author    User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  content   String   @db.Text
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([escrowId, createdAt])
+  @@index([authorId])
+  @@map("escrow_notes")
 }
 
 model EscrowStatusHistory {
@@ -292,6 +414,9 @@ model Dispute {
   escrow        Escrow        @relation(fields: [escrowId], references: [id])
   openedById    String
   openedBy      User          @relation("DisputeOpener", fields: [openedById], references: [id])
+  assignedAdminId String?
+  assignedAdmin User?         @relation("DisputeAssignee", fields: [assignedAdminId], references: [id], onDelete: SetNull)
+  assignedAt    DateTime?
   reason        DisputeReason
   description   String        @db.Text
   status        DisputeStatus @default(OPEN)
@@ -306,6 +431,7 @@ model Dispute {
   evidence      Evidence[]
 
   @@index([escrowId])
+  @@index([assignedAdminId])
   @@map("disputes")
 }
 
@@ -376,4 +502,29 @@ model IdempotencyRequest {
   @@unique([actorId, scope, key])
   @@index([createdAt])
   @@map("idempotency_requests")
+}
+
+enum ProviderWebhookEventStatus {
+  RECEIVED
+  PROCESSED
+  FAILED
+}
+
+model ProviderWebhookEvent {
+  id             String                     @id @default(cuid())
+  provider       String
+  dedupeKey      String                     @unique
+  eventType      String
+  eventId        String?
+  eventReference String?
+  payload        Json?
+  status         ProviderWebhookEventStatus @default(RECEIVED)
+  lastError      String?
+  receivedAt     DateTime                   @default(now())
+  processedAt    DateTime?
+  updatedAt      DateTime                   @updatedAt
+
+  @@index([provider, eventType])
+  @@index([status, receivedAt])
+  @@map("provider_webhook_events")
 }

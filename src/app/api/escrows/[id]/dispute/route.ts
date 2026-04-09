@@ -4,12 +4,10 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
-import { db } from "@/lib/db";
-import { transitionEscrow } from "@/lib/escrow-engine";
+import { openDisputeAtomically } from "@/lib/escrow-engine";
 import { runIdempotentJson } from "@/lib/idempotency";
 import { consumeRateLimit, getRequestIp } from "@/lib/rate-limit";
 import { createDisputeSchema } from "@/lib/validations";
-import { EscrowStatus } from "@prisma/client";
 
 export async function POST(
     req: NextRequest,
@@ -23,7 +21,7 @@ export async function POST(
 
         const { id } = await params;
         const ip = getRequestIp(req.headers);
-        const rateLimit = consumeRateLimit({
+        const rateLimit = await consumeRateLimit({
             key: `escrow:dispute:${session.user.id}:${id}:${ip}`,
             limit: 8,
             windowMs: 60 * 60 * 1000,
@@ -43,7 +41,7 @@ export async function POST(
         const body = await req.json();
         const validated = createDisputeSchema.parse({ ...body, escrowId: id });
 
-        return runIdempotentJson<Record<string, unknown>>({
+        return await runIdempotentJson<Record<string, unknown>>({
             key: req.headers.get("idempotency-key"),
             actorId: session.user.id,
             scope: `escrow:dispute:${id}`,
@@ -52,69 +50,47 @@ export async function POST(
                 openedById: session.user.id,
             },
             execute: async () => {
-                const escrow = await db.escrow.findUnique({
-                    where: { id },
-                });
-
-                if (!escrow) {
-                    return { status: 404, body: { error: "Escrow not found" } };
-                }
-
-                if (
-                    escrow.buyerId !== session.user.id &&
-                    escrow.sellerId !== session.user.id
-                ) {
-                    return { status: 403, body: { error: "Forbidden" } };
-                }
-
-                if (
-                    escrow.status !== EscrowStatus.FUNDED &&
-                    escrow.status !== EscrowStatus.DELIVERED
-                ) {
-                    return {
-                        status: 400,
-                        body: {
-                            error: "Cannot open a dispute on this escrow in its current state",
-                        },
-                    };
-                }
-
-                const existingDispute = await db.dispute.findFirst({
-                    where: {
+                try {
+                    const dispute = await openDisputeAtomically({
                         escrowId: id,
-                        status: { in: ["OPEN", "UNDER_REVIEW", "EVIDENCE_REQUESTED"] },
-                    },
-                });
+                        openedById: session.user.id,
+                        reason: validated.reason,
+                        description: validated.description,
+                    });
 
-                if (existingDispute) {
                     return {
-                        status: 409,
-                        body: { error: "There is already an open dispute on this escrow" },
+                        status: 201,
+                        body: { message: "Dispute opened", dispute },
                     };
+                } catch (error) {
+                    const message =
+                        error instanceof Error ? error.message : "Failed to open dispute";
+
+                    if (message === "Escrow not found") {
+                        return { status: 404, body: { error: message } };
+                    }
+
+                    if (message === "Forbidden") {
+                        return { status: 403, body: { error: message } };
+                    }
+
+                    if (message === "There is already an open dispute on this escrow") {
+                        return { status: 409, body: { error: message } };
+                    }
+
+                    if (
+                        message === "Cannot open a dispute on this escrow in its current state"
+                    ) {
+                        return { status: 400, body: { error: message } };
+                    }
+
+                    if (message === "Escrow state changed during dispute creation. Retry.") {
+                        return { status: 409, body: { error: message } };
+                    }
+
+                    throw error;
                 }
 
-                const dispute = await db.$transaction(async (tx) => {
-                    return tx.dispute.create({
-                        data: {
-                            escrowId: id,
-                            openedById: session.user!.id,
-                            reason: validated.reason,
-                            description: validated.description,
-                        },
-                    });
-                });
-
-                await transitionEscrow(
-                    id,
-                    EscrowStatus.DISPUTED,
-                    session.user.id,
-                    `Dispute opened: ${validated.reason}`
-                );
-
-                return {
-                    status: 201,
-                    body: { message: "Dispute opened", dispute },
-                };
             },
         });
     } catch (error) {
@@ -134,3 +110,4 @@ export async function POST(
         );
     }
 }
+

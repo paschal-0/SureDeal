@@ -1,8 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { NextRequest } from "next/server";
 import { auth } from "@/lib/auth";
-import { db } from "@/lib/db";
-import { transitionEscrow } from "@/lib/escrow-engine";
+import { openDisputeAtomically } from "@/lib/escrow-engine";
 import { POST } from "./route";
 
 vi.mock("@/lib/auth", () => ({
@@ -10,19 +9,7 @@ vi.mock("@/lib/auth", () => ({
 }));
 
 vi.mock("@/lib/escrow-engine", () => ({
-  transitionEscrow: vi.fn(),
-}));
-
-vi.mock("@/lib/db", () => ({
-  db: {
-    escrow: {
-      findUnique: vi.fn(),
-    },
-    dispute: {
-      findFirst: vi.fn(),
-    },
-    $transaction: vi.fn(),
-  },
+  openDisputeAtomically: vi.fn(),
 }));
 
 function makeRequest(body: Record<string, unknown>): NextRequest {
@@ -35,18 +22,10 @@ function makeRequest(body: Record<string, unknown>): NextRequest {
 
 describe("POST /api/escrows/[id]/dispute", () => {
   const mockedAuth = vi.mocked(auth);
-  const mockedDb = vi.mocked(db, true);
-  const mockedTransitionEscrow = vi.mocked(transitionEscrow);
+  const mockedOpenDisputeAtomically = vi.mocked(openDisputeAtomically);
 
   beforeEach(() => {
     vi.clearAllMocks();
-    mockedDb.$transaction.mockImplementation(async (callback: never) =>
-      callback({
-        dispute: {
-          create: vi.fn().mockResolvedValue({ id: "dsp_1" }),
-        },
-      })
-    );
   });
 
   it("returns 401 when user is unauthenticated", async () => {
@@ -65,12 +44,7 @@ describe("POST /api/escrows/[id]/dispute", () => {
 
   it("returns 403 when user is not part of escrow", async () => {
     mockedAuth.mockResolvedValue({ user: { id: "user_1" } } as never);
-    mockedDb.escrow.findUnique.mockResolvedValue({
-      id: "esc_1",
-      buyerId: "buyer_1",
-      sellerId: "seller_1",
-      status: "FUNDED",
-    } as never);
+    mockedOpenDisputeAtomically.mockRejectedValueOnce(new Error("Forbidden"));
 
     const response = await POST(
       makeRequest({
@@ -85,12 +59,9 @@ describe("POST /api/escrows/[id]/dispute", () => {
 
   it("returns 400 when escrow is not disputable", async () => {
     mockedAuth.mockResolvedValue({ user: { id: "buyer_1" } } as never);
-    mockedDb.escrow.findUnique.mockResolvedValue({
-      id: "esc_1",
-      buyerId: "buyer_1",
-      sellerId: "seller_1",
-      status: "AWAITING_PAYMENT",
-    } as never);
+    mockedOpenDisputeAtomically.mockRejectedValueOnce(
+      new Error("Cannot open a dispute on this escrow in its current state")
+    );
 
     const response = await POST(
       makeRequest({
@@ -105,13 +76,9 @@ describe("POST /api/escrows/[id]/dispute", () => {
 
   it("returns 409 when open dispute already exists", async () => {
     mockedAuth.mockResolvedValue({ user: { id: "buyer_1" } } as never);
-    mockedDb.escrow.findUnique.mockResolvedValue({
-      id: "esc_1",
-      buyerId: "buyer_1",
-      sellerId: "seller_1",
-      status: "FUNDED",
-    } as never);
-    mockedDb.dispute.findFirst.mockResolvedValue({ id: "dsp_existing" } as never);
+    mockedOpenDisputeAtomically.mockRejectedValueOnce(
+      new Error("There is already an open dispute on this escrow")
+    );
 
     const response = await POST(
       makeRequest({
@@ -124,16 +91,9 @@ describe("POST /api/escrows/[id]/dispute", () => {
     expect(response.status).toBe(409);
   });
 
-  it("creates dispute and transitions escrow to DISPUTED", async () => {
+  it("creates dispute atomically and returns success", async () => {
     mockedAuth.mockResolvedValue({ user: { id: "buyer_1" } } as never);
-    mockedDb.escrow.findUnique.mockResolvedValue({
-      id: "esc_1",
-      buyerId: "buyer_1",
-      sellerId: "seller_1",
-      status: "FUNDED",
-    } as never);
-    mockedDb.dispute.findFirst.mockResolvedValue(null);
-    mockedTransitionEscrow.mockResolvedValue({ id: "esc_1" } as never);
+    mockedOpenDisputeAtomically.mockResolvedValueOnce({ id: "dsp_1" } as never);
 
     const response = await POST(
       makeRequest({
@@ -146,11 +106,11 @@ describe("POST /api/escrows/[id]/dispute", () => {
 
     expect(response.status).toBe(201);
     expect(payload.message).toBe("Dispute opened");
-    expect(mockedTransitionEscrow).toHaveBeenCalledWith(
-      "esc_1",
-      "DISPUTED",
-      "buyer_1",
-      "Dispute opened: NON_DELIVERY"
-    );
+    expect(mockedOpenDisputeAtomically).toHaveBeenCalledWith({
+      escrowId: "esc_1",
+      openedById: "buyer_1",
+      reason: "NON_DELIVERY",
+      description: "This seller did not deliver after payment confirmation.",
+    });
   });
 });

@@ -3,6 +3,7 @@ import { auth } from "@/lib/auth";
 import { updateDisputeStatusByAdmin } from "@/lib/escrow-engine";
 import { writeAdminAuditLog } from "@/lib/audit-log";
 import { getRequestIp } from "@/lib/rate-limit";
+import { hasAdminPermission } from "@/lib/rbac";
 import { adminUpdateDisputeStatusSchema } from "@/lib/validations";
 import { logger } from "@/lib/logger";
 
@@ -16,7 +17,7 @@ export async function PATCH(
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    if (session.user.role !== "ADMIN") {
+    if (!hasAdminPermission(session.user.role, "DISPUTE_MANAGE")) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
@@ -71,4 +72,3 @@ export async function PATCH(
     );
   }
 }
-

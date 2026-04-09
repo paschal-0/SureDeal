@@ -4,6 +4,7 @@
  */
 
 import { NextRequest, NextResponse } from "next/server";
+import { jsonSafe } from "@/lib/api-response";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import {
@@ -12,7 +13,17 @@ import {
     confirmDelivery,
     initiateEscrowPayout,
 } from "@/lib/escrow-engine";
+import { runIdempotentJson } from "@/lib/idempotency";
+import { consumeRateLimit, getRequestIp } from "@/lib/rate-limit";
+import { hasAdminPermission } from "@/lib/rbac";
 import { EscrowStatus } from "@prisma/client";
+
+function maskBankAccount(accountNo?: string | null) {
+    if (!accountNo) return null;
+    const normalized = accountNo.trim();
+    if (normalized.length <= 4) return normalized;
+    return `${"*".repeat(Math.max(normalized.length - 4, 0))}${normalized.slice(-4)}`;
+}
 
 export async function GET(
     req: NextRequest,
@@ -61,13 +72,28 @@ export async function GET(
         const isParty =
             escrow.buyerId === session.user.id ||
             escrow.sellerId === session.user.id;
-        const isAdmin = (session.user as { role: string }).role === "ADMIN";
+        const isAdmin = hasAdminPermission(
+            (session.user as { role?: string }).role,
+            "ESCROW_GLOBAL_READ"
+        );
 
         if (!isParty && !isAdmin) {
             return NextResponse.json({ error: "Forbidden" }, { status: 403 });
         }
 
-        return NextResponse.json({ escrow });
+        const canViewSellerBankContext = isAdmin || escrow.sellerId === session.user.id;
+        const escrowResponse = {
+            ...escrow,
+            seller: {
+                ...escrow.seller,
+                bankAccountNo: undefined,
+                bankAccountNoMasked: canViewSellerBankContext
+                    ? maskBankAccount(escrow.seller.bankAccountNo)
+                    : null,
+            },
+        };
+
+        return jsonSafe({ escrow: escrowResponse });
     } catch (error) {
         console.error("Get escrow error:", error);
         return NextResponse.json(
@@ -88,45 +114,80 @@ export async function PATCH(
         }
 
         const { id } = await params;
-        const body = await req.json();
-        const { action, reason } = body;
-
-        let escrow;
-        let payoutInitiated = false;
-
-        switch (action) {
-            case "mark_delivered":
-                escrow = await markDelivered(id, session.user.id);
-                break;
-            case "confirm_delivery":
-                escrow = await confirmDelivery(id, session.user.id);
-                try {
-                    const payoutResult = await initiateEscrowPayout(id);
-                    payoutInitiated = payoutResult.initiated;
-                } catch (payoutError) {
-                    // Don't fail delivery confirmation if payout starts later.
-                    console.error("Payout initiation warning:", payoutError);
+        const ip = getRequestIp(req.headers);
+        const rateLimit = await consumeRateLimit({
+            key: `escrow:update:${session.user.id}:${id}:${ip}`,
+            limit: 30,
+            windowMs: 10 * 60 * 1000,
+        });
+        if (!rateLimit.allowed) {
+            return NextResponse.json(
+                { error: "Too many escrow action attempts. Please try again later." },
+                {
+                    status: 429,
+                    headers: {
+                        "retry-after": Math.ceil(rateLimit.retryAfterMs / 1000).toString(),
+                    },
                 }
-                break;
-            case "cancel":
-                escrow = await transitionEscrow(
-                    id,
-                    EscrowStatus.CANCELLED,
-                    session.user.id,
-                    reason || "Cancelled by user"
-                );
-                break;
-            default:
-                return NextResponse.json(
-                    { error: "Invalid action" },
-                    { status: 400 }
-                );
+            );
         }
 
-        return NextResponse.json({
-            message: "Escrow updated",
-            escrow,
-            payoutInitiated,
+        const body = await req.json();
+        const action = typeof body?.action === "string" ? body.action : "";
+        const reason =
+            typeof body?.reason === "string" ? body.reason.trim() : undefined;
+
+        if (!["mark_delivered", "confirm_delivery", "cancel"].includes(action)) {
+            return NextResponse.json(
+                { error: "Invalid action" },
+                { status: 400 }
+            );
+        }
+
+        return await runIdempotentJson<Record<string, unknown>>({
+            key: req.headers.get("idempotency-key"),
+            actorId: session.user.id,
+            scope: `escrow:update:${id}`,
+            fingerprint: { escrowId: id, action, reason: reason || null },
+            execute: async () => {
+                let escrow;
+                let payoutInitiated = false;
+
+                switch (action) {
+                    case "mark_delivered":
+                        escrow = await markDelivered(id, session.user.id);
+                        break;
+                    case "confirm_delivery":
+                        escrow = await confirmDelivery(id, session.user.id);
+                        try {
+                            const payoutResult = await initiateEscrowPayout(id);
+                            payoutInitiated = payoutResult.initiated;
+                        } catch (payoutError) {
+                            // Don't fail delivery confirmation if payout starts later.
+                            console.error("Payout initiation warning:", payoutError);
+                        }
+                        break;
+                    case "cancel":
+                        escrow = await transitionEscrow(
+                            id,
+                            EscrowStatus.CANCELLED,
+                            session.user.id,
+                            reason || "Cancelled by user"
+                        );
+                        break;
+                    default:
+                        return { status: 400, body: { error: "Invalid action" } };
+                }
+
+                return {
+                    status: 200,
+                    body: {
+                        message: "Escrow updated",
+                        escrow,
+                        payoutInitiated,
+                    },
+                };
+            },
         });
     } catch (error) {
         if (error instanceof Error) {
@@ -139,3 +200,4 @@ export async function PATCH(
         );
     }
 }
+

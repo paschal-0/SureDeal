@@ -35,6 +35,11 @@ export const forgotPasswordSchema = z.object({
     email: z.string().email("Invalid email address"),
 });
 
+export const verifyEmailOtpSchema = z.object({
+    email: z.string().email("Invalid email address"),
+    code: z.string().regex(/^\d{6}$/, "Verification code must be 6 digits"),
+});
+
 export const resetPasswordSchema = z
     .object({
         email: z.string().email("Invalid email address"),
@@ -79,9 +84,31 @@ export const createEscrowSchema = z.object({
         "DIGITAL_GOODS",
         "OTHER",
     ]),
-    sellerEmail: z.string().email("Invalid seller email address"),
+    initiatorRole: z.enum(["BUYER", "SELLER"]).default("BUYER"),
+    counterpartyEmail: z.string().email("Invalid counterparty email address").optional(),
+    sellerEmail: z.string().email("Invalid seller email address").optional(),
+    buyerEmail: z.string().email("Invalid buyer email address").optional(),
     deliveryDeadline: z.string().datetime().optional(),
     inspectionPeriod: z.number().min(1).max(14).default(3),
+}).superRefine((value, ctx) => {
+    if (value.initiatorRole === "BUYER") {
+        if (!value.counterpartyEmail && !value.sellerEmail) {
+            ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                path: ["counterpartyEmail"],
+                message: "Seller email is required when initiating as buyer",
+            });
+        }
+        return;
+    }
+
+    if (!value.counterpartyEmail && !value.buyerEmail) {
+        ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["counterpartyEmail"],
+            message: "Buyer email is required when initiating as seller",
+        });
+    }
 });
 
 // ============================================================
@@ -104,6 +131,14 @@ export const createDisputeSchema = z.object({
         .max(5000),
 });
 
+export const createEscrowNoteSchema = z.object({
+    content: z
+        .string()
+        .trim()
+        .min(2, "Note must be at least 2 characters")
+        .max(2000, "Note must not exceed 2000 characters"),
+});
+
 export const resolveDisputeSchema = z.object({
     disputeId: z.string().min(1),
     decision: z.enum(["RESOLVED_BUYER", "RESOLVED_SELLER"]),
@@ -116,10 +151,84 @@ export const adminUpdateDisputeStatusSchema = z.object({
     notes: z.string().max(5000).optional(),
 });
 
+export const adminAssignDisputeSchema = z.object({
+    disputeId: z.string().min(1),
+    assigneeId: z.string().min(1).max(191).nullable(),
+});
+
 export const adminUpdateKycSchema = z.object({
     userId: z.string().min(1),
     kycStatus: z.enum(["NONE", "PENDING", "VERIFIED", "REJECTED"]),
     notes: z.string().max(1000).optional(),
+});
+
+export const adminUpdateUserRoleSchema = z.object({
+    userId: z.string().min(1),
+    role: z.enum(["BUYER", "SELLER", "ADMIN", "SUPER_ADMIN", "TRUST_ADMIN", "OPS_ADMIN"]),
+    notes: z
+        .string()
+        .trim()
+        .min(8, "Reason note must be at least 8 characters")
+        .max(1000),
+});
+
+export const adminUpdateUserStateSchema = z.object({
+    userId: z.string().min(1),
+    accountState: z.enum(["ACTIVE", "SUSPENDED", "BANNED"]),
+    reason: z
+        .string()
+        .trim()
+        .min(8, "Reason must be at least 8 characters")
+        .max(1000),
+});
+
+export const adminFinalizeSecurityReviewSchema = z.object({
+    userId: z.string().min(1),
+    notes: z
+        .string()
+        .trim()
+        .min(8, "Review note must be at least 8 characters")
+        .max(1000),
+});
+
+export const adminCreateInvitationSchema = z.object({
+    email: z.string().email("Invalid email address"),
+    role: z.enum(["TRUST_ADMIN", "OPS_ADMIN", "SUPER_ADMIN"]),
+    expiryHours: z.number().int().min(1).max(24 * 30).nullable().optional(),
+    message: z
+        .string()
+        .trim()
+        .max(1000, "Message must not exceed 1000 characters")
+        .optional(),
+});
+
+export const adminInvitationTokenSchema = z.object({
+    token: z.string().trim().min(16).max(256),
+});
+
+export const adminAcceptInvitationSchema = z
+    .object({
+        token: z.string().trim().min(16).max(256),
+        fullName: z.string().trim().min(2).max(120).optional(),
+        password: z
+            .string()
+            .min(8, "Password must be at least 8 characters")
+            .regex(
+                /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/,
+                "Password must contain uppercase, lowercase, and a number"
+            )
+            .optional(),
+    })
+    .superRefine((value, ctx) => {
+        const hasFullName = typeof value.fullName === "string";
+        const hasPassword = typeof value.password === "string";
+        if (hasFullName !== hasPassword) {
+            ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                path: hasFullName ? ["password"] : ["fullName"],
+                message: "Both fullName and password are required for new account acceptance",
+            });
+        }
 });
 
 // ============================================================
@@ -189,11 +298,20 @@ export const notificationPreferencesSchema = z
 export type SignUpInput = z.infer<typeof signUpSchema>;
 export type SignInInput = z.infer<typeof signInSchema>;
 export type ForgotPasswordInput = z.infer<typeof forgotPasswordSchema>;
+export type VerifyEmailOtpInput = z.infer<typeof verifyEmailOtpSchema>;
 export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;
 export type CreateEscrowInput = z.infer<typeof createEscrowSchema>;
 export type CreateDisputeInput = z.infer<typeof createDisputeSchema>;
+export type CreateEscrowNoteInput = z.infer<typeof createEscrowNoteSchema>;
 export type ResolveDisputeInput = z.infer<typeof resolveDisputeSchema>;
 export type AdminUpdateDisputeStatusInput = z.infer<typeof adminUpdateDisputeStatusSchema>;
+export type AdminAssignDisputeInput = z.infer<typeof adminAssignDisputeSchema>;
 export type AdminUpdateKycInput = z.infer<typeof adminUpdateKycSchema>;
+export type AdminUpdateUserRoleInput = z.infer<typeof adminUpdateUserRoleSchema>;
+export type AdminUpdateUserStateInput = z.infer<typeof adminUpdateUserStateSchema>;
+export type AdminFinalizeSecurityReviewInput = z.infer<typeof adminFinalizeSecurityReviewSchema>;
+export type AdminCreateInvitationInput = z.infer<typeof adminCreateInvitationSchema>;
+export type AdminInvitationTokenInput = z.infer<typeof adminInvitationTokenSchema>;
+export type AdminAcceptInvitationInput = z.infer<typeof adminAcceptInvitationSchema>;
 export type UpdateProfileInput = z.infer<typeof updateProfileSchema>;
 export type NotificationPreferencesInput = z.infer<typeof notificationPreferencesSchema>;

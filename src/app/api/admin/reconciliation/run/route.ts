@@ -5,6 +5,7 @@ import { consumeRateLimit, getRequestIp } from "@/lib/rate-limit";
 import { runFinancialReconciliation } from "@/lib/reconciliation";
 import { sendOpsAlert } from "@/lib/ops-alert";
 import { writeAdminAuditLog } from "@/lib/audit-log";
+import { hasAdminPermission } from "@/lib/rbac";
 
 function isCronAuthorized(req: NextRequest) {
   const configuredKey = process.env.RECONCILIATION_API_KEY;
@@ -26,12 +27,12 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
       }
 
-      if (session.user.role !== "ADMIN") {
+      if (!hasAdminPermission(session.user.role, "OPERATIONS_RUN")) {
         return NextResponse.json({ error: "Forbidden" }, { status: 403 });
       }
       actorId = session.user.id;
 
-      const rateLimit = consumeRateLimit({
+      const rateLimit = await consumeRateLimit({
         key: `ops:reconciliation:admin:${session.user.id}:${ip}`,
         limit: 20,
         windowMs: 15 * 60 * 1000,
@@ -48,7 +49,7 @@ export async function POST(req: NextRequest) {
         );
       }
     } else {
-      const cronRateLimit = consumeRateLimit({
+      const cronRateLimit = await consumeRateLimit({
         key: `ops:reconciliation:cron:${ip}`,
         limit: 120,
         windowMs: 60 * 60 * 1000,
@@ -116,3 +117,4 @@ export async function POST(req: NextRequest) {
     );
   }
 }
+

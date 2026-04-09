@@ -1,8 +1,10 @@
 import { Prisma, TransactionStatus, TransactionType } from "@prisma/client";
 import { NextRequest, NextResponse } from "next/server";
+import { jsonSafe } from "@/lib/api-response";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { consumeRateLimit, getRequestIp } from "@/lib/rate-limit";
+import { hasAdminPermission } from "@/lib/rbac";
 
 const MAX_LIMIT = 100;
 
@@ -33,7 +35,7 @@ export async function GET(req: NextRequest) {
     }
 
     const ip = getRequestIp(req.headers);
-    const rateLimit = consumeRateLimit({
+    const rateLimit = await consumeRateLimit({
       key: `transactions:get:${session.user.id}:${ip}`,
       limit: 120,
       windowMs: 60 * 1000,
@@ -62,7 +64,7 @@ export async function GET(req: NextRequest) {
     const rawTo = searchParams.get("to");
     const escrowId = searchParams.get("escrowId") || undefined;
     const requestedUserId = searchParams.get("userId") || undefined;
-    const isAdmin = session.user.role === "ADMIN";
+    const isAdmin = hasAdminPermission(session.user.role, "TRANSACTION_GLOBAL_READ");
 
     if (rawType && !isTransactionType(rawType)) {
       return NextResponse.json(
@@ -155,7 +157,7 @@ export async function GET(req: NextRequest) {
       db.transaction.count({ where }),
     ]);
 
-    return NextResponse.json({
+    return jsonSafe({
       transactions,
       total,
       page,
@@ -167,3 +169,4 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
 }
+

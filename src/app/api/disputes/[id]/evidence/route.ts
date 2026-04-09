@@ -10,6 +10,7 @@ import {
 } from "@/lib/evidence-config";
 import { uploadEvidenceFile } from "@/lib/evidence-storage";
 import { logger } from "@/lib/logger";
+import { hasAdminPermission } from "@/lib/rbac";
 
 export const runtime = "nodejs";
 
@@ -27,7 +28,7 @@ function canAccessDispute(params: {
   sellerId: string;
 }) {
   return (
-    params.role === "ADMIN" ||
+    hasAdminPermission(params.role, "DISPUTE_MANAGE") ||
     params.userId === params.buyerId ||
     params.userId === params.sellerId
   );

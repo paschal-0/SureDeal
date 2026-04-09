@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { initiateEscrowRefund } from "@/lib/escrow-engine";
 import { runIdempotentJson } from "@/lib/idempotency";
 import { consumeRateLimit, getRequestIp } from "@/lib/rate-limit";
+import { hasAdminPermission } from "@/lib/rbac";
 
 export async function POST(
   req: NextRequest,
@@ -17,7 +18,7 @@ export async function POST(
 
     const { id } = await params;
     const ip = getRequestIp(req.headers);
-    const rateLimit = consumeRateLimit({
+    const rateLimit = await consumeRateLimit({
       key: `escrow:refund:${session.user.id}:${id}:${ip}`,
       limit: 20,
       windowMs: 10 * 60 * 1000,
@@ -34,7 +35,7 @@ export async function POST(
       );
     }
 
-    return runIdempotentJson<Record<string, unknown>>({
+    return await runIdempotentJson<Record<string, unknown>>({
       key: req.headers.get("idempotency-key"),
       actorId: session.user.id,
       scope: `escrow:refund:${id}`,
@@ -49,7 +50,7 @@ export async function POST(
           return { status: 404, body: { error: "Escrow not found" } };
         }
 
-        const isAdmin = session.user.role === "ADMIN";
+        const isAdmin = hasAdminPermission(session.user.role, "ESCROW_FORCE_ACTIONS");
         const isBuyer = escrow.buyerId === session.user.id;
         if (!isAdmin && !isBuyer) {
           return {
@@ -86,3 +87,4 @@ export async function POST(
     );
   }
 }
+

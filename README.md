@@ -1,137 +1,171 @@
 # SureDeal
 
-SureDeal is an escrow fintech platform that protects online transactions by holding buyer funds until delivery is confirmed or a dispute is resolved.
+SureDeal is a trust-first escrow platform for buyer/seller transactions. Funds are held until delivery is confirmed or a dispute is resolved.
+
+## Project Stage
+- Stage: Post-MVP hardening and operations readiness.
+- Core escrow, dispute, payout/refund, reconciliation, notifications, and admin IAM are implemented.
+- Current focus: production reliability, observability, and UX polish.
 
 ## Stack
 - Next.js 16 (App Router, TypeScript)
 - Prisma + PostgreSQL
 - NextAuth (credentials)
-- Paystack integration (funding + transfer webhooks)
-- Vitest (unit/API tests)
+- Paystack integration (funding, transfers, webhooks)
+- Vitest (unit and API tests)
 - Playwright (E2E browser tests)
+
+## Implemented Scope
+
+### Authentication and trust
+- Credentials login and signup
+- Email OTP verification at signup (`/auth/verify-email` + resend)
+- Legacy email-link verification support for older links
+- Password reset flow
+- Abuse controls: route-level rate limiting + idempotency keys
+
+### Escrow lifecycle
+- Escrow create/list/detail/actions (`CREATED -> AWAITING_PAYMENT -> FUNDED -> DELIVERED -> COMPLETED/RESOLVED`)
+- Manual settlement and refund retry endpoints
+- Lifecycle automation for expiry/auto-release/escalation
+- Reconciliation job for funding/payout/refund repair paths
+- Paystack webhook replay protection via persisted provider-event dedupe
+
+### Buyer/seller onboarding during escrow creation
+- Escrow can be initiated as either buyer or seller (`initiatorRole`)
+- Counterparty pre-check endpoint: `POST /api/escrows/verify-counterparty`
+- If counterparty account does not exist, escrow invite is created and invitation email is sent
+- Escrow invite details are returned to caller (`202 Accepted`) when onboarding is pending
+
+### Disputes and evidence
+- Dispute opening, workflow transitions, assignment, and resolution
+- Evidence upload/list/download with access controls
+- Escrow notes thread for buyer/seller/admin collaboration
+
+### Admin IAM and governance
+- Roles: `TRUST_ADMIN`, `OPS_ADMIN`, `SUPER_ADMIN`, plus legacy `ADMIN`
+- Role-scoped command dashboards:
+  - `/dashboard/admin/trust`
+  - `/dashboard/admin/ops`
+  - `/dashboard/admin/super`
+- Router: `/dashboard/admin` redirects by role
+- User governance APIs:
+  - `PATCH /api/admin/users/:id/role`
+  - `PATCH /api/admin/users/:id/state`
+  - `POST /api/admin/users/:id/security-review`
+
+### Admin invitation lifecycle
+- Create/list: `POST/GET /api/admin/invitations`
+- Detail: `GET /api/admin/invitations/:id`
+- Resend: `POST /api/admin/invitations/:id/resend`
+- Revoke: `POST /api/admin/invitations/:id/revoke`
+- Public token resolve: `GET /api/admin/invitations/resolve?token=...`
+- Accept invite: `POST /api/admin/invitations/accept`
+- Acceptance UI: `/auth/admin-invite/accept?token=...`
+
+### Operations surfaces
+- Admin operations run endpoint: `POST /api/admin/lifecycle/run`
+- Admin reconciliation endpoint: `POST /api/admin/reconciliation/run`
+- Launch readiness endpoint: `GET /api/admin/readiness/report`
+- Admin audit logs: `GET /api/admin/audit-logs`
+- Finance exceptions APIs:
+  - `POST /api/admin/finance/:id/manual-resolve`
+  - `POST /api/admin/finance/:id/escalate`
+
+## Deferred (not implemented in runtime)
+- Phone OTP authentication
+- Google OAuth login
+- Automated BVN/provider KYC verification
 
 ## Prerequisites
 - Node.js 20+
 - npm
-- Docker (for local PostgreSQL and authenticated E2E)
+- Docker (for local Postgres and authenticated E2E)
 
 ## Environment
-Copy `.env.example` to `.env` and set values:
+Copy `.env.example` to `.env`.
 
 ```bash
 cp .env.example .env
 ```
 
-At minimum, set:
+### Required for local app startup
 - `DATABASE_URL`
+- `DIRECT_URL`
 - `NEXTAUTH_URL`
 - `NEXTAUTH_SECRET`
-- `PAYSTACK_SECRET_KEY`
 - `NEXT_PUBLIC_APP_URL`
+- `PAYSTACK_SECRET_KEY`
+
+### Commonly required for feature-complete local testing
+- `PAYSTACK_PUBLIC_KEY`
+- `PAYSTACK_WEBHOOK_SECRET`
+- `RESEND_API_KEY`
+- `RESEND_FROM_EMAIL`
+
+### Operational and admin controls (optional but documented)
+- `APP_BASE_URL`
+- `RECONCILIATION_API_KEY`
+- `LIFECYCLE_API_KEY`
+- `READINESS_API_KEY`
+- `OPS_ALERT_WEBHOOK_URL`
+- `UPSTASH_REDIS_REST_URL`
+- `UPSTASH_REDIS_REST_TOKEN`
+- `ENABLE_TEST_SEED_ROUTES`
+- `TEST_SEED_API_KEY`
+- `LAUNCH_LEGAL_APPROVED`
+- `LAUNCH_UNIT_ECONOMICS_POSITIVE`
+- `LAUNCH_INCIDENT_DRILLS_COMPLETED`
 
 ## Local Development
-Start database (Docker):
 
+### Option A: Docker Postgres
 ```bash
 npm run db:up
 npm run db:migrate:dev
-```
-
-If this fails, start Docker Desktop first and retry.
-For E2E, `db:up:e2e` now waits for Postgres health and prints container logs on timeout.
-
-Start app:
-
-```bash
 npm run dev
 ```
 
-Open `http://localhost:3000`.
+### Option B: Managed Postgres (Neon/Supabase)
+- Set both `DATABASE_URL` and `DIRECT_URL`.
+- Keep `DIRECT_URL` as a direct non-pooler connection for Prisma migration commands.
+
+Useful migration commands:
+```bash
+npm run db:migrate:status
+npm run db:migrate:deploy
+npm run db:migrate:baseline:resolve
+```
+
+If the app runs on a non-default port (for example `3001`), keep these aligned:
+- `NEXTAUTH_URL`
+- `NEXT_PUBLIC_APP_URL`
+- `APP_BASE_URL` (if set)
 
 ## Testing
-Unit/API tests:
 
+Unit and API tests:
 ```bash
 npm run test
 ```
 
 Coverage:
-
 ```bash
 npm run test:coverage
 ```
 
-E2E baseline (landing/auth/guards):
-
+E2E baseline:
 ```bash
 npm run test:e2e
 ```
 
-Authenticated E2E with DB-backed seeding:
-
+Authenticated E2E with Docker DB:
 ```bash
 npm run test:e2e:auth:local
 ```
 
-Notes:
-- `test:e2e:auth:local` expects Docker running.
-- Auth E2E seeding uses direct Prisma writes via `E2E_DATABASE_URL`.
-- E2E DB URLs use `127.0.0.1` to avoid localhost/IPv6 resolution issues on some Docker setups.
-- Financial reconciliation endpoint: `POST /api/admin/reconciliation/run` (admin auth, or `x-reconciliation-key` when `RECONCILIATION_API_KEY` is set).
-- Lifecycle automation endpoint: `POST /api/admin/lifecycle/run` (admin auth, or `x-lifecycle-key` when `LIFECYCLE_API_KEY` is set).
-  - Supports optional payload key `disputeEscalationDays` for manual SLA override when running the job.
-- Manual settlement/refund endpoints:
-  - `POST /api/escrows/:id/settle` (buyer/admin)
-  - `POST /api/escrows/:id/refund` (buyer/admin, escrow must be in refund-resolution flow)
-- Health endpoint: `GET /api/health`.
-- Admin dashboard:
-  - `/dashboard/admin/operations` for manual lifecycle/reconciliation runs and recent operation summaries.
-  - `/dashboard/admin/finance` for pending/failed payout/refund exception triage and retries.
-- User dashboard:
-  - `/dashboard/notifications` for full notification history with mark-read controls.
-- Payment callback UX:
-  - `/escrow/payment/verify?reference=...` verifies payment status and applies funding transition when confirmed.
-  - Verification enforces buyer ownership, escrow context match, and provider customer-email consistency before applying funding.
-- Notifications endpoint:
-  - `GET /api/notifications` (paginated list + unread count)
-  - `PATCH /api/notifications` (`{ markAll: true }` or `{ ids: [...] }`)
-  - `GET /api/users/me/notification-preferences`
-  - `PATCH /api/users/me/notification-preferences` (`inAppEnabled`, `emailEnabled`, `smsEnabled`)
-  - Transactions endpoint:
-    - `GET /api/transactions` (supports `page`, `limit`, `type`, `status`, `escrowId`, `from`, `to`; admins may also filter by `userId`)
-    - `GET /api/transactions/export` (CSV export with the same filters; role-scoped access)
-  - Admin KYC review endpoint: `PATCH /api/admin/users/:id/kyc` (admin only)
-  - Admin audit logs endpoint: `GET /api/admin/audit-logs` (admin only)
-  - Admin dispute status workflow endpoint: `PATCH /api/admin/disputes/:id/status` (`UNDER_REVIEW`, `EVIDENCE_REQUESTED`, `ESCALATED`)
-- Dispute evidence endpoints:
-  - `POST/GET /api/disputes/:id/evidence`
-  - `GET /api/disputes/:id/evidence/:evidenceId/download` (auth-protected download)
-- Evidence storage defaults to local filesystem (`EVIDENCE_STORAGE_MODE=local`) and can be switched to Cloudinary (`EVIDENCE_STORAGE_MODE=cloudinary` + Cloudinary env vars).
-- Auth hardening endpoints:
-  - `POST /api/auth/forgot-password`
-  - `POST /api/auth/reset-password`
-  - `GET /auth/verify-email?email=...&token=...`
-- Profile endpoint:
-  - `PATCH /api/users/me` verifies bank account details (bank code + account number) with Paystack and stores provider-resolved account name when bank fields are updated.
-- Email verification enforcement can be toggled with `ENFORCE_EMAIL_VERIFICATION=1`.
-- Transactional notification emails can be toggled with `EMAIL_NOTIFICATIONS_ENABLED=0|1` (default enabled).
-- Optional SMS notifications for critical events can be enabled with:
-  - `SMS_NOTIFICATIONS_ENABLED=1`
-  - `TERMII_API_KEY`
-  - `TERMII_SENDER_ID`
-- High-value escrow KYC enforcement threshold: `KYC_REQUIRED_MIN_AMOUNT_NGN` (default `100000`)
-- Dispute SLA escalation threshold for lifecycle automation: `DISPUTE_ESCALATION_DAYS` (default `3`)
-- Operational alert hook can be enabled with `OPS_ALERT_WEBHOOK_URL`.
-- Sensitive write endpoints support optional `Idempotency-Key` headers (8-128 chars, letters/numbers/`:`/`_`/`-`) for safe retries.
-- For cleanup, stop DB with:
-
-```bash
-npm run db:down:e2e
-```
-
 ## Quality Gates
-Run all local checks:
-
+Run locally before shipping changes:
 ```bash
 npm run lint
 npm run test
@@ -139,16 +173,15 @@ npm run build
 npm run test:e2e
 ```
 
-CI executes:
+CI runs:
 - Lint
 - Unit/API tests
 - Build
-- Playwright E2E (with PostgreSQL service + `prisma migrate deploy`)
+- Playwright E2E with PostgreSQL service + `prisma migrate deploy`
 
-## Operations
+## Operations and References
+- Architecture: [`docs/architecture.md`](docs/architecture.md)
 - Runbook: [`docs/operations-runbook.md`](docs/operations-runbook.md)
-- Migration commands:
-  - `npm run db:migrate:dev`
-  - `npm run db:migrate:deploy`
-  - `npm run db:migrate:status`
-  - `npm run db:migrate:baseline:resolve` (one-time baseline for legacy environments created with `db push`)
+- RBAC matrix: [`docs/admin-rbac.md`](docs/admin-rbac.md)
+- Milestones: [`MILESTONES.md`](MILESTONES.md)
+- Implemented snapshot: [`docs/Already-Implemented_plan.md`](docs/Already-Implemented_plan.md)

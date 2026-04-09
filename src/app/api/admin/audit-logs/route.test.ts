@@ -57,5 +57,50 @@ describe("GET /api/admin/audit-logs", () => {
     expect(payload.logs).toHaveLength(1);
     expect(payload.total).toBe(1);
   });
-});
 
+  it("applies advanced filters for admins", async () => {
+    mockedAuth.mockResolvedValue({ user: { id: "admin_1", role: "ADMIN" } } as never);
+    mockedDb.adminAuditLog.findMany.mockResolvedValue([] as never);
+    mockedDb.adminAuditLog.count.mockResolvedValue(0 as never);
+
+    const response = await GET(
+      makeRequest(
+        "?page=2&limit=10&action=admin.dispute.resolve&actorId=u_2&targetType=DISPUTE&q=resolve&from=2026-03-01&to=2026-03-20"
+      )
+    );
+
+    expect(response.status).toBe(200);
+    expect(mockedDb.adminAuditLog.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        skip: 10,
+        take: 10,
+        where: expect.objectContaining({
+          action: "admin.dispute.resolve",
+          actorId: "u_2",
+          targetType: "DISPUTE",
+          OR: expect.any(Array),
+          createdAt: expect.objectContaining({
+            gte: expect.any(Date),
+            lte: expect.any(Date),
+          }),
+        }),
+      })
+    );
+  });
+
+  it("clamps invalid pagination values", async () => {
+    mockedAuth.mockResolvedValue({ user: { id: "admin_1", role: "ADMIN" } } as never);
+    mockedDb.adminAuditLog.findMany.mockResolvedValue([] as never);
+    mockedDb.adminAuditLog.count.mockResolvedValue(0 as never);
+
+    const response = await GET(makeRequest("?page=-4&limit=999"));
+
+    expect(response.status).toBe(200);
+    expect(mockedDb.adminAuditLog.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        skip: 0,
+        take: 100,
+      })
+    );
+  });
+});
