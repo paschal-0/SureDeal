@@ -15,11 +15,10 @@ test.describe("Authenticated buyer escrow flow", () => {
 
     await page.goto("/dashboard/escrows/new");
     await page
-      .getByPlaceholder("e.g. iPhone 15 Pro Max purchase")
+      .getByPlaceholder("e.g. Acquisition of Premium Domain Name")
       .fill(title);
-    await page.getByPlaceholder("100000").fill("15000");
+    await page.getByPlaceholder("0.00").fill("15000");
     await page.getByPlaceholder("seller@example.com").fill(seeded.seller.email);
-    await page.getByRole("button", { name: /continue to review/i }).click();
     await page.getByRole("button", { name: /^create escrow$/i }).click();
 
     await expect(page).toHaveURL(/\/dashboard\/escrows\/[^/]+$/);

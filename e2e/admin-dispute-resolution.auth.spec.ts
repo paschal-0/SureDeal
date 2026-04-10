@@ -12,17 +12,20 @@ test.describe("Authenticated admin dispute flow", () => {
     await loginViaUi(page, seeded.admin.email, seeded.admin.password);
     await page.goto("/dashboard/admin/disputes");
 
-    const disputeCard = page
-      .locator(".glass-card")
-      .filter({ hasText: seeded.dispute.escrowTitle })
-      .first();
-    await expect(disputeCard).toBeVisible();
+    const disputeRef = seeded.dispute.id.slice(0, 8);
+    const disputeRow = page.locator("tbody tr").filter({ hasText: `#${disputeRef}` }).first();
+    await expect(disputeRow).toBeVisible();
 
-    await disputeCard.getByPlaceholder("Admin notes (optional)").fill(
+    await disputeRow.getByRole("button", { name: /assign to me/i }).click();
+    await expect(disputeRow.getByRole("button", { name: /resolve/i })).toBeVisible();
+    await disputeRow.getByRole("button", { name: /resolve/i }).click();
+    await expect(page.getByRole("heading", { name: /dispute actions/i })).toBeVisible();
+
+    await page.getByPlaceholder("Optional context for audit trail...").fill(
       "E2E automated review: refund buyer approved."
     );
-    await disputeCard.getByRole("button", { name: /refund buyer/i }).click();
+    await page.getByRole("button", { name: /refund buyer/i }).click();
 
-    await expect(disputeCard).not.toBeVisible({ timeout: 20000 });
+    await expect(disputeRow).not.toBeVisible({ timeout: 20000 });
   });
 });

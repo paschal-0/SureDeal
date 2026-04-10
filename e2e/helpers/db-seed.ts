@@ -10,7 +10,7 @@ type BuyerSellerSeed = {
 
 type AdminDisputeSeed = {
   admin: { id: string; email: string; password: string };
-  dispute: { id: string; escrowTitle: string };
+  dispute: { id: string; escrowId: string; escrowTitle: string };
 };
 
 function uid(prefix: string) {
@@ -43,7 +43,7 @@ async function upsertTestUser(input: {
   prisma: PrismaClient;
   email: string;
   name: string;
-  role: "BUYER" | "SELLER" | "ADMIN";
+  role: "BUYER" | "SELLER" | "ADMIN" | "TRUST_ADMIN" | "OPS_ADMIN" | "SUPER_ADMIN";
   bankName?: string;
   bankCode?: string;
   bankAccountNo?: string;
@@ -57,6 +57,7 @@ async function upsertTestUser(input: {
       name: input.name,
       password: hashedPassword,
       role: input.role,
+      emailVerified: new Date(),
       bankName: input.bankName,
       bankCode: input.bankCode,
       bankAccountNo: input.bankAccountNo,
@@ -67,6 +68,7 @@ async function upsertTestUser(input: {
       name: input.name,
       password: hashedPassword,
       role: input.role,
+      emailVerified: new Date(),
       bankName: input.bankName,
       bankCode: input.bankCode,
       bankAccountNo: input.bankAccountNo,
@@ -210,7 +212,7 @@ export async function seedAdminDisputeScenario(): Promise<AdminDisputeSeed> {
 
     return {
       admin: { id: admin.id, email: admin.email, password: E2E_PASSWORD },
-      dispute: { id: dispute.id, escrowTitle },
+      dispute: { id: dispute.id, escrowId: escrow.id, escrowTitle },
     };
   } finally {
     await prisma.$disconnect();
