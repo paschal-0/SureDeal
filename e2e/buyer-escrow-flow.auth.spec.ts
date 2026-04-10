@@ -30,7 +30,9 @@ test.describe("Authenticated buyer escrow flow", () => {
         .filter({ hasText: title })
         .first()
     ).toBeVisible({ timeout: 30000 });
-    await expect(page.getByText(/awaiting payment/i)).toBeVisible({
+    const fundAction = page.getByRole("button", { name: /fund escrow/i });
+    const payNowAction = page.getByRole("link", { name: /pay now/i });
+    await expect(fundAction.or(payNowAction).first()).toBeVisible({
       timeout: 30000,
     });
   });
