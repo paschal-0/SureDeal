@@ -51,4 +51,13 @@ describe("POST /api/test/seed guards", () => {
     const response = await POST(makeRequest());
     expect(response.status).toBe(401);
   });
+
+  it("returns 401 when test routes are enabled but API key is not configured", async () => {
+    process.env.NODE_ENV = "test";
+    process.env.ENABLE_TEST_SEED_ROUTES = "1";
+    delete process.env.TEST_SEED_API_KEY;
+
+    const response = await POST(makeRequest());
+    expect(response.status).toBe(401);
+  });
 });

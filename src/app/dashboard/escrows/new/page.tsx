@@ -70,6 +70,8 @@ export default function NewEscrowPage() {
     splitFee: false,
   });
   const [verifyLoading, setVerifyLoading] = useState(false);
+  const [kycStatus, setKycStatus] = useState<string | null>(null);
+  const [kycLoading, setKycLoading] = useState(true);
   const [verifyMessage, setVerifyMessage] = useState<{
     tone: "success" | "warning" | "error";
     text: string;
@@ -81,7 +83,8 @@ export default function NewEscrowPage() {
     form.title.trim().length >= 3 &&
     form.counterpartyEmail.trim().length > 3 &&
     Number.isFinite(amountValue) &&
-    amountValue >= 500;
+    amountValue >= 500 &&
+    kycStatus === "VERIFIED";
   const estimatedFeeNgn = useMemo(
     () => estimateEscrowFeeNgn(Number.isFinite(amountValue) ? amountValue : 0),
     [amountValue]
@@ -102,6 +105,21 @@ export default function NewEscrowPage() {
     } catch {
       // Ignore malformed draft payloads.
     }
+  }, []);
+
+  useEffect(() => {
+    const loadUser = async () => {
+      try {
+        const response = await fetch("/api/users/me");
+        const payload = await response.json();
+        if (response.ok) {
+          setKycStatus(payload.user?.kycStatus || null);
+        }
+      } finally {
+        setKycLoading(false);
+      }
+    };
+    void loadUser();
   }, []);
 
   const handleSaveDraft = () => {
@@ -300,6 +318,17 @@ export default function NewEscrowPage() {
             </p>
           </div>
         </div>
+
+        {!kycLoading && kycStatus !== "VERIFIED" ? (
+          <div className="mb-8 rounded-2xl border border-[#BA1A1A]/20 bg-[#FFDAD6] p-5 text-[#93000A]">
+            <p className="text-sm font-semibold">
+              You must complete KYC (BVN, document, and liveness) before creating any escrow.
+            </p>
+            <Link href="/dashboard/kyc" className="mt-3 inline-block text-sm font-bold underline">
+              Start KYC verification
+            </Link>
+          </div>
+        ) : null}
 
         <header className="mb-12">
           <h1 className="font-headline text-6xl font-extrabold tracking-tighter md:text-5xl">

@@ -1,9 +1,24 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { verifyEmailOtp } from "@/lib/auth-tokens";
+import { claimPendingEscrowInvitesForEmail } from "@/lib/escrow-engine";
 import { logger } from "@/lib/logger";
 import { consumeRateLimit, getRequestIp } from "@/lib/rate-limit";
 import { verifyEmailOtpSchema } from "@/lib/validations";
+
+async function claimEscrowInvitesAfterVerification(userId: string, email: string) {
+  try {
+    const claimed = await claimPendingEscrowInvitesForEmail({ userId, email });
+    return claimed.createdEscrows.length;
+  } catch (error) {
+    logger.warn("Escrow invite claim after email verification failed", {
+      userId,
+      email,
+      error: error instanceof Error ? error.message : "unknown",
+    });
+    return 0;
+  }
+}
 
 export async function POST(req: NextRequest) {
   try {
@@ -38,8 +53,9 @@ export async function POST(req: NextRequest) {
     }
 
     if (user.emailVerified) {
+      const claimedEscrows = await claimEscrowInvitesAfterVerification(user.id, email);
       return NextResponse.json(
-        { message: "Email already verified." },
+        { message: "Email already verified.", claimedEscrows },
         { status: 200 }
       );
     }
@@ -52,8 +68,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const claimedEscrows = await claimEscrowInvitesAfterVerification(user.id, email);
+
     return NextResponse.json(
-      { message: "Email verified successfully." },
+      { message: "Email verified successfully.", claimedEscrows },
       { status: 200 }
     );
   } catch (error) {

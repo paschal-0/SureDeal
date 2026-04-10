@@ -6,7 +6,7 @@ import { generateReference } from "@/lib/utils";
 function isSeedRouteAuthorized(req: NextRequest) {
   const configuredKey = process.env.TEST_SEED_API_KEY;
   if (!configuredKey) {
-    return true;
+    return false;
   }
 
   const supplied = req.headers.get("x-test-seed-key");

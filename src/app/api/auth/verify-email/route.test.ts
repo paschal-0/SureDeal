@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { verifyEmailOtp } from "@/lib/auth-tokens";
+import { claimPendingEscrowInvitesForEmail } from "@/lib/escrow-engine";
 import { consumeRateLimit } from "@/lib/rate-limit";
 import { POST } from "./route";
 
@@ -15,6 +16,10 @@ vi.mock("@/lib/db", () => ({
 
 vi.mock("@/lib/auth-tokens", () => ({
   verifyEmailOtp: vi.fn(),
+}));
+
+vi.mock("@/lib/escrow-engine", () => ({
+  claimPendingEscrowInvitesForEmail: vi.fn(async () => ({ createdEscrows: [] })),
 }));
 
 vi.mock("@/lib/rate-limit", () => ({
@@ -46,6 +51,7 @@ function makeRequest(body: Record<string, unknown>): NextRequest {
 describe("POST /api/auth/verify-email", () => {
   const mockedDb = vi.mocked(db, true);
   const mockedVerifyEmailOtp = vi.mocked(verifyEmailOtp);
+  const mockedClaimPendingEscrowInvites = vi.mocked(claimPendingEscrowInvitesForEmail);
   const mockedRateLimit = vi.mocked(consumeRateLimit);
 
   beforeEach(() => {
@@ -96,13 +102,22 @@ describe("POST /api/auth/verify-email", () => {
       id: "usr_1",
       emailVerified: new Date(),
     } as never);
+    mockedClaimPendingEscrowInvites.mockResolvedValueOnce({
+      createdEscrows: ["esc_1"],
+    } as never);
 
     const response = await POST(
       makeRequest({ email: "user@example.com", code: "123456" })
     );
+    const payload = await response.json();
 
     expect(response.status).toBe(200);
+    expect(payload.claimedEscrows).toBe(1);
     expect(mockedVerifyEmailOtp).not.toHaveBeenCalled();
+    expect(mockedClaimPendingEscrowInvites).toHaveBeenCalledWith({
+      userId: "usr_1",
+      email: "user@example.com",
+    });
   });
 
   it("returns 400 when OTP is invalid", async () => {
@@ -125,6 +140,9 @@ describe("POST /api/auth/verify-email", () => {
       emailVerified: null,
     } as never);
     mockedVerifyEmailOtp.mockResolvedValueOnce(true);
+    mockedClaimPendingEscrowInvites.mockResolvedValueOnce({
+      createdEscrows: ["esc_1", "esc_2"],
+    } as never);
 
     const response = await POST(
       makeRequest({ email: "user@example.com", code: "123456" })
@@ -133,6 +151,11 @@ describe("POST /api/auth/verify-email", () => {
 
     expect(response.status).toBe(200);
     expect(payload.message).toContain("verified");
+    expect(payload.claimedEscrows).toBe(2);
     expect(mockedVerifyEmailOtp).toHaveBeenCalledWith("user@example.com", "123456");
+    expect(mockedClaimPendingEscrowInvites).toHaveBeenCalledWith({
+      userId: "usr_1",
+      email: "user@example.com",
+    });
   });
 });

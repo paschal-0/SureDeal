@@ -6,7 +6,6 @@ import { NextRequest, NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import { db } from "@/lib/db";
 import { issueEmailVerificationOtp } from "@/lib/auth-tokens";
-import { claimPendingEscrowInvitesForEmail } from "@/lib/escrow-engine";
 import { logger } from "@/lib/logger";
 import { sendEmail } from "@/lib/mailer";
 import { consumeRateLimit, getRequestIp } from "@/lib/rate-limit";
@@ -83,11 +82,6 @@ export async function POST(req: NextRequest) {
             },
         });
 
-        const claimedInviteResult = await claimPendingEscrowInvitesForEmail({
-            userId: user.id,
-            email: normalizedEmail,
-        });
-
         const issued = await issueEmailVerificationOtp(normalizedEmail);
         const expiryMinutes = Math.max(
             Math.ceil((issued.expires.getTime() - Date.now()) / 60000),
@@ -119,7 +113,7 @@ export async function POST(req: NextRequest) {
                 message:
                     "Account created successfully. Enter the OTP sent to your email to verify your account.",
                 user,
-                claimedEscrows: claimedInviteResult.createdEscrows.length,
+                claimedEscrows: 0,
                 verificationRequired: true,
                 verificationChannel: "email_otp",
             },

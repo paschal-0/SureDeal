@@ -228,15 +228,17 @@ describe("escrow-engine transactional behavior", () => {
       where: { id: "esc_1", status: EscrowStatus.AWAITING_PAYMENT },
       data: expect.objectContaining({ status: EscrowStatus.FUNDED }),
     });
-    expect(tx.transaction.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        escrowId: "esc_1",
-        userId: "buyer_1",
-        type: "FUNDING",
-        status: "COMPLETED",
-        externalRef: "PAY-123",
-      }),
-    });
+    expect(tx.transaction.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          escrowId: "esc_1",
+          userId: "buyer_1",
+          type: "FUNDING",
+          status: "COMPLETED",
+          externalRef: "PAY-123",
+        }),
+      })
+    );
     expect(mockedNotifyEscrowFunded).toHaveBeenCalledTimes(1);
   });
 });

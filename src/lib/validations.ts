@@ -162,6 +162,11 @@ export const adminUpdateKycSchema = z.object({
     notes: z.string().max(1000).optional(),
 });
 
+export const startKycSessionSchema = z.object({
+    bvn: z.string().trim().regex(/^\d{11}$/, "BVN must be 11 digits"),
+    documentType: z.enum(["NIN", "PASSPORT", "DRIVERS_LICENSE", "VOTER_ID"]),
+});
+
 export const adminUpdateUserRoleSchema = z.object({
     userId: z.string().min(1),
     role: z.enum(["BUYER", "SELLER", "ADMIN", "SUPER_ADMIN", "TRUST_ADMIN", "OPS_ADMIN"]),
@@ -307,6 +312,7 @@ export type ResolveDisputeInput = z.infer<typeof resolveDisputeSchema>;
 export type AdminUpdateDisputeStatusInput = z.infer<typeof adminUpdateDisputeStatusSchema>;
 export type AdminAssignDisputeInput = z.infer<typeof adminAssignDisputeSchema>;
 export type AdminUpdateKycInput = z.infer<typeof adminUpdateKycSchema>;
+export type StartKycSessionInput = z.infer<typeof startKycSessionSchema>;
 export type AdminUpdateUserRoleInput = z.infer<typeof adminUpdateUserRoleSchema>;
 export type AdminUpdateUserStateInput = z.infer<typeof adminUpdateUserStateSchema>;
 export type AdminFinalizeSecurityReviewInput = z.infer<typeof adminFinalizeSecurityReviewSchema>;

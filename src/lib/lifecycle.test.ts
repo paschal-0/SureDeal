@@ -3,6 +3,7 @@ import { db } from "./db";
 import { initiateEscrowPayout, transitionEscrow } from "./escrow-engine";
 import { runEscrowLifecycleAutomation } from "./lifecycle";
 import { notifyUsers } from "./notifications";
+import { processPayoutOrchestrationQueue } from "./payout-orchestration";
 
 vi.mock("./db", () => ({
   db: {
@@ -25,21 +26,41 @@ vi.mock("./notifications", () => ({
   notifyUsers: vi.fn(),
 }));
 
+vi.mock("./payout-orchestration", () => ({
+  processPayoutOrchestrationQueue: vi.fn(async () => ({
+    checked: 0,
+    completed: 0,
+    retried: 0,
+    deadLettered: 0,
+    errors: [],
+  })),
+}));
+
 describe("runEscrowLifecycleAutomation", () => {
   const mockedDb = vi.mocked(db, true);
   const mockedTransitionEscrow = vi.mocked(transitionEscrow);
   const mockedInitiateEscrowPayout = vi.mocked(initiateEscrowPayout);
   const mockedNotifyUsers = vi.mocked(notifyUsers);
+  const mockedProcessPayoutOrchestrationQueue = vi.mocked(processPayoutOrchestrationQueue);
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mockedProcessPayoutOrchestrationQueue.mockResolvedValue({
+      checked: 0,
+      completed: 0,
+      retried: 0,
+      deadLettered: 0,
+      errors: [],
+    });
   });
 
   it("expires unpaid escrows whose payment window has elapsed", async () => {
     mockedDb.escrow.findMany
       .mockResolvedValueOnce([{ id: "esc_1", buyerId: "buyer_1" }] as never)
       .mockResolvedValueOnce([] as never);
-    mockedDb.dispute.findMany.mockResolvedValueOnce([] as never);
+    mockedDb.dispute.findMany
+      .mockResolvedValueOnce([] as never)
+      .mockResolvedValueOnce([] as never);
 
     const result = await runEscrowLifecycleAutomation({
       now: new Date("2026-01-01T00:00:00.000Z"),
@@ -67,7 +88,9 @@ describe("runEscrowLifecycleAutomation", () => {
           },
         ] as never
       );
-    mockedDb.dispute.findMany.mockResolvedValueOnce([] as never);
+    mockedDb.dispute.findMany
+      .mockResolvedValueOnce([] as never)
+      .mockResolvedValueOnce([] as never);
 
     mockedInitiateEscrowPayout.mockResolvedValue({ initiated: true } as never);
 
@@ -105,6 +128,7 @@ describe("runEscrowLifecycleAutomation", () => {
         },
       ] as never
     );
+    mockedDb.dispute.findMany.mockResolvedValueOnce([] as never);
     mockedDb.dispute.update.mockResolvedValue({ id: "dsp_1" } as never);
 
     const result = await runEscrowLifecycleAutomation({
@@ -114,10 +138,10 @@ describe("runEscrowLifecycleAutomation", () => {
 
     expect(mockedDb.dispute.update).toHaveBeenCalledWith({
       where: { id: "dsp_1" },
-      data: {
+      data: expect.objectContaining({
         status: "ESCALATED",
         adminNotes: "Auto-escalated after 3 days without resolution.",
-      },
+      }),
     });
     expect(mockedNotifyUsers).toHaveBeenCalledTimes(1);
     expect(result.disputes.checked).toBe(1);

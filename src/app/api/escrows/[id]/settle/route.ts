@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
+import { writeAdminAuditLog } from "@/lib/audit-log";
 import { db } from "@/lib/db";
 import { initiateEscrowPayout } from "@/lib/escrow-engine";
 import { runIdempotentJson } from "@/lib/idempotency";
@@ -60,6 +61,24 @@ export async function POST(
         }
 
         const result = await initiateEscrowPayout(id);
+        if (hasAdminPermission(session.user.role, "ESCROW_FORCE_ACTIONS")) {
+          await writeAdminAuditLog({
+            actorId: session.user.id,
+            action: "admin.escrow.settle.trigger",
+            targetType: "escrow",
+            targetId: id,
+            ipAddress: ip,
+            userAgent: req.headers.get("user-agent") || undefined,
+            metadata: {
+              initiated: result.initiated,
+              settled: result.settled,
+              requiresApproval:
+                typeof (result as Record<string, unknown>).requiresApproval === "boolean"
+                  ? (result as Record<string, unknown>).requiresApproval
+                  : false,
+            },
+          });
+        }
         return {
           status: 200,
           body: {

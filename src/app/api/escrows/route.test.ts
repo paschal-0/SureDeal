@@ -68,6 +68,8 @@ describe("POST /api/escrows", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     delete process.env.KYC_REQUIRED_MIN_AMOUNT_NGN;
+    delete process.env.SANCTIONS_EMAIL_BLOCKLIST;
+    delete process.env.SANCTIONS_DOMAIN_BLOCKLIST;
     mockedSendEmail.mockResolvedValue(true as never);
   });
 
@@ -81,16 +83,49 @@ describe("POST /api/escrows", () => {
   it("returns 403 for high-value escrow when KYC is not verified", async () => {
     process.env.KYC_REQUIRED_MIN_AMOUNT_NGN = "100000";
     mockedAuth.mockResolvedValue({ user: { id: "buyer_1" } } as never);
-    mockedDb.user.findUnique.mockResolvedValue({ kycStatus: "PENDING" } as never);
+    mockedDb.user.findUnique
+      .mockResolvedValueOnce({
+        id: "buyer_1",
+        email: "buyer@example.com",
+        kycStatus: "PENDING",
+      } as never)
+      .mockResolvedValueOnce(null as never);
 
     const response = await POST(makePostRequest(validBody));
     expect(response.status).toBe(403);
   });
 
+  it("returns 403 for low-value escrow when KYC is not verified", async () => {
+    mockedAuth.mockResolvedValue({ user: { id: "buyer_1" } } as never);
+    mockedDb.user.findUnique
+      .mockResolvedValueOnce({
+        id: "buyer_1",
+        email: "buyer@example.com",
+        kycStatus: "NONE",
+      } as never)
+      .mockResolvedValueOnce(null as never);
+
+    const response = await POST(
+      makePostRequest({
+        ...validBody,
+        amount: 10000,
+      })
+    );
+    const payload = await response.json();
+    expect(response.status).toBe(403);
+    expect(payload.action?.href).toBe("/dashboard/kyc");
+  });
+
   it("creates escrow for high-value transaction when KYC is verified", async () => {
     process.env.KYC_REQUIRED_MIN_AMOUNT_NGN = "100000";
     mockedAuth.mockResolvedValue({ user: { id: "buyer_1" } } as never);
-    mockedDb.user.findUnique.mockResolvedValue({ kycStatus: "VERIFIED" } as never);
+    mockedDb.user.findUnique
+      .mockResolvedValueOnce({
+        id: "buyer_1",
+        email: "buyer@example.com",
+        kycStatus: "VERIFIED",
+      } as never)
+      .mockResolvedValueOnce(null as never);
     mockedCreateEscrowOrInvite.mockResolvedValue({
       kind: "escrow_created",
       escrow: { id: "esc_1" },
@@ -107,6 +142,13 @@ describe("POST /api/escrows", () => {
   it("creates escrow without KYC check below threshold", async () => {
     process.env.KYC_REQUIRED_MIN_AMOUNT_NGN = "200000";
     mockedAuth.mockResolvedValue({ user: { id: "buyer_1" } } as never);
+    mockedDb.user.findUnique
+      .mockResolvedValueOnce({
+        id: "buyer_1",
+        email: "buyer@example.com",
+        kycStatus: "VERIFIED",
+      } as never)
+      .mockResolvedValueOnce(null as never);
     mockedCreateEscrowOrInvite.mockResolvedValue({
       kind: "escrow_created",
       escrow: { id: "esc_low" },
@@ -120,11 +162,18 @@ describe("POST /api/escrows", () => {
     );
 
     expect(response.status).toBe(201);
-    expect(mockedDb.user.findUnique).not.toHaveBeenCalled();
+    expect(mockedDb.user.findUnique).toHaveBeenCalledTimes(2);
   });
 
   it("returns 202 with invite metadata when counterparty does not exist", async () => {
     mockedAuth.mockResolvedValue({ user: { id: "buyer_1" } } as never);
+    mockedDb.user.findUnique
+      .mockResolvedValueOnce({
+        id: "buyer_1",
+        email: "buyer@example.com",
+        kycStatus: "VERIFIED",
+      } as never)
+      .mockResolvedValueOnce(null as never);
     mockedCreateEscrowOrInvite.mockResolvedValue({
       kind: "invite_sent",
       invite: {
@@ -153,6 +202,13 @@ describe("POST /api/escrows", () => {
 
   it("returns delivery-failed message when invite email dispatch fails", async () => {
     mockedAuth.mockResolvedValue({ user: { id: "buyer_1" } } as never);
+    mockedDb.user.findUnique
+      .mockResolvedValueOnce({
+        id: "buyer_1",
+        email: "buyer@example.com",
+        kycStatus: "VERIFIED",
+      } as never)
+      .mockResolvedValueOnce(null as never);
     mockedCreateEscrowOrInvite.mockResolvedValue({
       kind: "invite_sent",
       invite: {
@@ -186,6 +242,21 @@ describe("POST /api/escrows", () => {
     expect(payload.invitationEmailDispatched).toBe(false);
     expect(payload.message).toContain("Invitation was created, but email delivery failed");
     expect(payload.invitationEmailError).toContain("provider blocked");
+  });
+
+  it("blocks escrow when initiator is sanctions-listed", async () => {
+    process.env.SANCTIONS_EMAIL_BLOCKLIST = "buyer@example.com";
+    mockedAuth.mockResolvedValue({ user: { id: "buyer_1" } } as never);
+    mockedDb.user.findUnique.mockResolvedValueOnce({
+      id: "buyer_1",
+      email: "buyer@example.com",
+      kycStatus: "VERIFIED",
+    } as never);
+
+    const response = await POST(makePostRequest(validBody));
+
+    expect(response.status).toBe(403);
+    expect(mockedCreateEscrowOrInvite).not.toHaveBeenCalled();
   });
 });
 

@@ -227,7 +227,9 @@ export function SettingsForm({ user, notificationPreferences }: SettingsFormProp
             <p className="mt-3 text-sm text-[#006C52]/85">
               You have access to high-value escrow limits.
             </p>
-            <p className="mt-4 text-xs font-bold text-[#006C52] underline">View Limits</p>
+            <a href="/dashboard/kyc" className="mt-4 inline-block text-xs font-bold text-[#006C52] underline">
+              Manage KYC
+            </a>
           </div>
           <Shield className="pointer-events-none absolute -bottom-4 -right-4 h-20 w-20 text-[#006C52]/15" />
         </div>

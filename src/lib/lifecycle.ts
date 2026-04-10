@@ -3,6 +3,7 @@ import { db } from "./db";
 import { initiateEscrowPayout, transitionEscrow } from "./escrow-engine";
 import { logger } from "./logger";
 import { notifyUsers } from "./notifications";
+import { processPayoutOrchestrationQueue } from "./payout-orchestration";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_DISPUTE_ESCALATION_DAYS = 3;
@@ -25,6 +26,13 @@ export interface LifecycleAutomationSummary {
   disputes: {
     checked: number;
     escalated: number;
+    evidenceDeadlineBreaches: number;
+  };
+  payoutQueue: {
+    checked: number;
+    completed: number;
+    retried: number;
+    deadLettered: number;
   };
   errors: string[];
 }
@@ -69,6 +77,13 @@ export async function runEscrowLifecycleAutomation(options?: {
     disputes: {
       checked: 0,
       escalated: 0,
+      evidenceDeadlineBreaches: 0,
+    },
+    payoutQueue: {
+      checked: 0,
+      completed: 0,
+      retried: 0,
+      deadLettered: 0,
     },
     errors: [],
   };
@@ -200,6 +215,21 @@ export async function runEscrowLifecycleAutomation(options?: {
         data: {
           status: "ESCALATED",
           adminNotes: `Auto-escalated after ${disputeEscalationDays} days without resolution.`,
+          metadata:
+            dispute &&
+            typeof dispute === "object" &&
+            "metadata" in dispute &&
+            dispute.metadata &&
+            typeof dispute.metadata === "object"
+              ? ({
+                  ...(dispute.metadata as Record<string, unknown>),
+                  escalatedAt: new Date().toISOString(),
+                  escalationReason: "stale_dispute_sla_breach",
+                } as Record<string, unknown>)
+              : ({
+                  escalatedAt: new Date().toISOString(),
+                  escalationReason: "stale_dispute_sla_breach",
+                } as Record<string, unknown>),
         },
       });
       summary.disputes.escalated += 1;
@@ -239,6 +269,31 @@ export async function runEscrowLifecycleAutomation(options?: {
       });
     }
   }
+
+  const activeDisputes = await db.dispute.findMany({
+    where: {
+      status: { in: ["OPEN", "UNDER_REVIEW", "EVIDENCE_REQUESTED", "ESCALATED"] },
+    },
+    select: { id: true, metadata: true },
+    take: Math.max(limit * 4, limit),
+  });
+  summary.disputes.evidenceDeadlineBreaches = activeDisputes.filter((dispute) => {
+    if (!dispute.metadata || typeof dispute.metadata !== "object" || Array.isArray(dispute.metadata)) {
+      return false;
+    }
+    const rawDueAt = (dispute.metadata as Record<string, unknown>).evidenceDueAt;
+    if (typeof rawDueAt !== "string" || rawDueAt.length === 0) return false;
+    return new Date(rawDueAt).getTime() <= now.getTime();
+  }).length;
+
+  const payoutQueue = await processPayoutOrchestrationQueue({ limit, now });
+  summary.payoutQueue = {
+    checked: payoutQueue.checked,
+    completed: payoutQueue.completed,
+    retried: payoutQueue.retried,
+    deadLettered: payoutQueue.deadLettered,
+  };
+  summary.errors.push(...payoutQueue.errors);
 
   return summary;
 }

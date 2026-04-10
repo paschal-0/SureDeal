@@ -1,0 +1,119 @@
+# SureDeal Ops Controls
+
+## 1. Purpose
+This document defines the operational controls for payout safety:
+- Payout approval (maker-checker)
+- Payout freeze/unfreeze
+- Dead-letter replay
+
+Use this with [operations-runbook.md](/c:/Users/LENOVO/Documents/SureDeal/docs/operations-runbook.md) for general operations.
+
+## 2. Required Environment Variables
+
+### Payout controls
+- `PAYOUT_APPROVAL_THRESHOLD_KOBO`
+  - Payouts at or above this value are queued with `AWAITING_APPROVAL`.
+  - Default: `5000000` (NGN 50,000).
+- `PAYOUT_MAX_RETRY_ATTEMPTS`
+  - Max orchestration retries before `DEAD_LETTER`.
+  - Default: `5`.
+- `RECONCILIATION_FREEZE_THRESHOLD_KOBO`
+  - Allowed reconciliation variance before payout freeze is activated.
+  - Default: `100000` (NGN 1,000).
+- `PAYOUTS_FROZEN`
+  - Manual hard override.
+  - `1` = force freeze, `0` = force unfreeze.
+  - If unset, runtime freeze state is inferred from system control logs.
+
+### Reconciliation inputs
+- `RECON_PROVIDER_AVAILABLE_BALANCE_KOBO`
+  - Optional provider balance input for automated mismatch checks.
+  - Can also be passed per request body to reconciliation endpoint.
+- `RECONCILIATION_API_KEY`
+  - Optional key for cron/system-triggered reconciliation endpoint auth.
+
+### Alerting
+- `OPS_ALERT_WEBHOOK_URL`
+  - Receives critical alerts (for example dead-letter and freeze triggers).
+
+## 3. Payout Orchestration States
+- `AWAITING_APPROVAL`: queued, waiting for explicit approval
+- `QUEUED`: created and dispatched, pending provider confirmation
+- `RETRY`: verification failed, scheduled for retry
+- `DEAD_LETTER`: exhausted retries; requires manual replay
+- `COMPLETED`: settled
+
+## 4. Runbook: Approve Queued Payout
+Preconditions:
+- Caller has admin permission `FINANCE_MANAGE`.
+- Approver must not be the same user who initiated payout (maker-checker).
+
+Action:
+1. Identify payout transaction in `AWAITING_APPROVAL`.
+2. Approve:
+```bash
+curl -X POST "https://<host>/api/admin/payouts/<transactionId>/approve" \
+  -H "content-type: application/json" \
+  -H "cookie: <admin_session_cookie>" \
+  -d '{"note":"Approved after finance review"}'
+```
+3. Confirm response includes payout update and dispatch details.
+4. Confirm audit log action `admin.payout.approve`.
+
+Failure handling:
+- If approval fails due to maker-checker, assign another approver.
+- If bank details are incomplete, fix seller payout details and retry.
+
+## 5. Runbook: Freeze/Unfreeze Payout Execution
+
+### Automatic control (recommended)
+1. Run reconciliation with provider balance:
+```bash
+curl -X POST "https://<host>/api/admin/reconciliation/run" \
+  -H "content-type: application/json" \
+  -H "x-reconciliation-key: <RECONCILIATION_API_KEY>" \
+  -d '{
+    "limit": 100,
+    "providerAvailableBalanceKobo": "123456789",
+    "freezeThresholdKobo": "100000"
+  }'
+```
+2. Inspect `summary.controls`:
+   - `varianceKobo`
+   - `payoutFreezeActivated`
+3. If variance exceeds threshold, system writes `system.payout.freeze` and dispatches critical alert.
+4. Once variance is within tolerance, rerun reconciliation to emit `system.payout.unfreeze`.
+
+### Manual emergency override
+- Freeze immediately: set `PAYOUTS_FROZEN=1`.
+- Unfreeze after incident close: set `PAYOUTS_FROZEN=0` or unset to return to log-driven mode.
+
+## 6. Runbook: Replay Dead-Letter Payout
+Preconditions:
+- Transaction is in `DEAD_LETTER`.
+- Root cause has been addressed (provider outage, recipient issue, data mismatch).
+
+Action:
+```bash
+curl -X POST "https://<host>/api/admin/payouts/<transactionId>/replay" \
+  -H "content-type: application/json" \
+  -H "cookie: <admin_session_cookie>"
+```
+
+Expected result:
+- Transaction moves back to `PENDING` with orchestration `RETRY`.
+- Queue processor/reconciliation will re-attempt provider confirmation path.
+- Audit log action `admin.payout.replay` is written.
+
+## 7. Operational Checks After Any Control Action
+1. Confirm relevant audit log was written.
+2. Confirm no unresolved webhook failures older than 24h.
+3. Confirm pending payout queue and dead-letter counts trend down.
+4. Confirm no new reconciliation variance breaches.
+5. Record incident note with timestamp, actor, and outcome.
+
+## 8. Common Failure Modes
+- Approval loop: same initiator tries to approve (blocked by maker-checker).
+- Silent freeze confusion: `PAYOUTS_FROZEN=1` left set after incident.
+- Replay without root-cause fix: payout returns to dead-letter repeatedly.
+- Reconciliation without provider balance input: no variance/freeze decision can be made.

@@ -1,5 +1,6 @@
 import { EscrowStatus } from "@prisma/client";
 import { db } from "./db";
+import { computeEscrowLedgerBalanceKobo } from "./ledger";
 import {
     markEscrowFunded,
     markPayoutFailed,
@@ -8,7 +9,10 @@ import {
     settleEscrowFromTransferWebhook,
 } from "./escrow-engine";
 import { logger } from "./logger";
+import { sendOpsAlert } from "./ops-alert";
 import { verifyPayment, verifyRefund, verifyTransfer } from "./payments";
+import { getPayoutFreezeThresholdKobo } from "./payout-policy";
+import { processPayoutOrchestrationQueue } from "./payout-orchestration";
 
 function isSuccessStatus(status?: string) {
     if (!status) return false;
@@ -39,18 +43,78 @@ export interface ReconciliationSummary {
         completed: number;
         failed: number;
     };
+    queue: {
+        checked: number;
+        completed: number;
+        retried: number;
+        deadLettered: number;
+    };
+    ledger: {
+        escrowsChecked: number;
+        escrowLiabilityTotalKobo: string;
+    };
+    controls: {
+        providerAvailableBalanceKobo: string | null;
+        platformExpectedBalanceKobo: string;
+        varianceKobo: string | null;
+        payoutFreezeActivated: boolean;
+    };
     errors: string[];
+}
+
+function asBigInt(value: bigint | number | string) {
+    if (typeof value === "bigint") return value;
+    if (typeof value === "number") return BigInt(Math.round(value));
+    return BigInt(value);
+}
+
+async function computePlatformExpectedBalanceKobo() {
+    const completedTxns = await db.transaction.findMany({
+        where: {
+            status: "COMPLETED",
+            type: { in: ["FUNDING", "PAYOUT", "REFUND"] },
+        },
+        select: {
+            type: true,
+            amount: true,
+        },
+    });
+
+    let expected = BigInt(0);
+    for (const txn of completedTxns) {
+        if (txn.type === "FUNDING") expected += txn.amount;
+        if (txn.type === "PAYOUT" || txn.type === "REFUND") expected -= txn.amount;
+    }
+    return expected;
 }
 
 /**
  * Reconcile financial records to heal missed webhook deliveries.
  */
-export async function runFinancialReconciliation(options?: { limit?: number }) {
+export async function runFinancialReconciliation(options?: {
+    limit?: number;
+    providerAvailableBalanceKobo?: bigint | number | string;
+    freezeThresholdKobo?: bigint | number | string;
+}) {
     const limit = options?.limit ?? 50;
     const summary: ReconciliationSummary = {
         funding: { checked: 0, confirmed: 0 },
         payouts: { checked: 0, settled: 0, failed: 0 },
         refunds: { checked: 0, completed: 0, failed: 0 },
+        queue: { checked: 0, completed: 0, retried: 0, deadLettered: 0 },
+        ledger: {
+            escrowsChecked: 0,
+            escrowLiabilityTotalKobo: "0",
+        },
+        controls: {
+            providerAvailableBalanceKobo:
+                typeof options?.providerAvailableBalanceKobo !== "undefined"
+                    ? String(options.providerAvailableBalanceKobo)
+                    : null,
+            platformExpectedBalanceKobo: "0",
+            varianceKobo: null,
+            payoutFreezeActivated: false,
+        },
         errors: [],
     };
 
@@ -160,6 +224,86 @@ export async function runFinancialReconciliation(options?: { limit?: number }) {
                 refundId: refund.id,
                 externalRef: refund.externalRef,
                 error: message,
+            });
+        }
+    }
+
+    const queueSummary = await processPayoutOrchestrationQueue({ limit });
+    summary.queue = {
+        checked: queueSummary.checked,
+        completed: queueSummary.completed,
+        retried: queueSummary.retried,
+        deadLettered: queueSummary.deadLettered,
+    };
+    summary.errors.push(...queueSummary.errors);
+
+    const escrowIds = await db.escrow.findMany({
+        where: {
+            status: {
+                in: [EscrowStatus.FUNDED, EscrowStatus.DELIVERED, EscrowStatus.COMPLETED, EscrowStatus.DISPUTED, EscrowStatus.RESOLVED_RELEASE, EscrowStatus.RESOLVED_REFUND],
+            },
+        },
+        select: { id: true },
+        take: Math.max(limit, 50),
+    });
+
+    let totalLiability = BigInt(0);
+    for (const escrow of escrowIds) {
+        const balance = await computeEscrowLedgerBalanceKobo(escrow.id);
+        totalLiability += balance;
+    }
+    summary.ledger.escrowsChecked = escrowIds.length;
+    summary.ledger.escrowLiabilityTotalKobo = totalLiability.toString();
+
+    const expectedBalance = await computePlatformExpectedBalanceKobo();
+    summary.controls.platformExpectedBalanceKobo = expectedBalance.toString();
+
+    if (typeof options?.providerAvailableBalanceKobo !== "undefined") {
+        const providerBalance = asBigInt(options.providerAvailableBalanceKobo);
+        const variance = providerBalance - expectedBalance;
+        summary.controls.varianceKobo = variance.toString();
+        const threshold = asBigInt(
+            typeof options.freezeThresholdKobo !== "undefined"
+                ? options.freezeThresholdKobo
+                : getPayoutFreezeThresholdKobo()
+        );
+
+        if (variance < -threshold || variance > threshold) {
+            summary.controls.payoutFreezeActivated = true;
+            await db.adminAuditLog.create({
+                data: {
+                    action: "system.payout.freeze",
+                    targetType: "control",
+                    targetId: "payouts",
+                    metadata: {
+                        reason: "reconciliation_mismatch",
+                        varianceKobo: variance.toString(),
+                        providerBalanceKobo: providerBalance.toString(),
+                        expectedBalanceKobo: expectedBalance.toString(),
+                    },
+                },
+            });
+            await sendOpsAlert({
+                event: "reconciliation.payout.freeze",
+                severity: "critical",
+                message: "Payout execution frozen due to reconciliation mismatch.",
+                context: {
+                    varianceKobo: variance.toString(),
+                    providerBalanceKobo: providerBalance.toString(),
+                    expectedBalanceKobo: expectedBalance.toString(),
+                },
+            });
+        } else {
+            await db.adminAuditLog.create({
+                data: {
+                    action: "system.payout.unfreeze",
+                    targetType: "control",
+                    targetId: "payouts",
+                    metadata: {
+                        reason: "reconciliation_in_tolerance",
+                        varianceKobo: variance.toString(),
+                    },
+                },
             });
         }
     }

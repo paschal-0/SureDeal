@@ -3,7 +3,6 @@ import type { NextRequest } from "next/server";
 import bcrypt from "bcryptjs";
 import { db } from "@/lib/db";
 import { issueEmailVerificationOtp } from "@/lib/auth-tokens";
-import { claimPendingEscrowInvitesForEmail } from "@/lib/escrow-engine";
 import { sendEmail } from "@/lib/mailer";
 import { POST } from "./route";
 
@@ -18,10 +17,6 @@ vi.mock("@/lib/db", () => ({
 
 vi.mock("@/lib/auth-tokens", () => ({
   issueEmailVerificationOtp: vi.fn(),
-}));
-
-vi.mock("@/lib/escrow-engine", () => ({
-  claimPendingEscrowInvitesForEmail: vi.fn(async () => ({ createdEscrows: [] })),
 }));
 
 vi.mock("@/lib/mailer", () => ({
@@ -64,7 +59,6 @@ describe("POST /api/auth/register", () => {
   const mockedDb = vi.mocked(db, true);
   const mockedBcrypt = vi.mocked(bcrypt);
   const mockedIssueOtp = vi.mocked(issueEmailVerificationOtp);
-  const mockedClaimPendingEscrowInvites = vi.mocked(claimPendingEscrowInvitesForEmail);
   const mockedSendEmail = vi.mocked(sendEmail);
 
   beforeEach(() => {
@@ -73,9 +67,6 @@ describe("POST /api/auth/register", () => {
     mockedIssueOtp.mockResolvedValue({
       code: "654321",
       expires: new Date(),
-    } as never);
-    mockedClaimPendingEscrowInvites.mockResolvedValue({
-      createdEscrows: [],
     } as never);
   });
 
@@ -151,11 +142,8 @@ describe("POST /api/auth/register", () => {
     expect(response.status).toBe(201);
     expect(payload.verificationRequired).toBe(true);
     expect(payload.verificationChannel).toBe("email_otp");
+    expect(payload.claimedEscrows).toBe(0);
     expect(mockedBcrypt.hash).toHaveBeenCalledWith("StrongPass1", 12);
-    expect(mockedClaimPendingEscrowInvites).toHaveBeenCalledWith({
-      userId: "user_1",
-      email: "buyer@example.com",
-    });
     expect(mockedIssueOtp).toHaveBeenCalledWith("buyer@example.com");
     expect(mockedSendEmail).toHaveBeenCalled();
   });

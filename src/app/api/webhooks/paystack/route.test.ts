@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { NextRequest } from "next/server";
 import { verifyWebhookSignature } from "@/lib/payments";
 import { db } from "@/lib/db";
+import { sendOpsAlert } from "@/lib/ops-alert";
 import {
   markEscrowFunded,
   markRefundCompleted,
@@ -30,6 +31,10 @@ vi.mock("@/lib/db", () => ({
       update: vi.fn(),
     },
   },
+}));
+
+vi.mock("@/lib/ops-alert", () => ({
+  sendOpsAlert: vi.fn(async () => undefined),
 }));
 
 vi.mock("@/lib/logger", () => ({
@@ -61,6 +66,7 @@ describe("POST /api/webhooks/paystack", () => {
     settleEscrowFromTransferWebhook
   );
   const mockedMarkPayoutFailed = vi.mocked(markPayoutFailed);
+  const mockedSendOpsAlert = vi.mocked(sendOpsAlert);
   const mockedWebhookEventCreate = vi.mocked(db.providerWebhookEvent.create);
   const mockedWebhookEventUpdate = vi.mocked(db.providerWebhookEvent.update);
 
@@ -68,6 +74,7 @@ describe("POST /api/webhooks/paystack", () => {
     vi.clearAllMocks();
     mockedWebhookEventCreate.mockResolvedValue({ id: "wh_evt_1" } as never);
     mockedWebhookEventUpdate.mockResolvedValue({ id: "wh_evt_1" } as never);
+    mockedSendOpsAlert.mockResolvedValue(undefined);
   });
 
   it("returns 400 when signature is missing", async () => {
@@ -98,6 +105,33 @@ describe("POST /api/webhooks/paystack", () => {
     expect(response.status).toBe(200);
     expect(mockedMarkEscrowFunded).toHaveBeenCalledWith("ESC-123", "1001");
     expect(mockedWebhookEventUpdate).toHaveBeenCalled();
+  });
+
+  it("returns 500 when charge.success processing fails so provider can retry", async () => {
+    mockedVerifyWebhookSignature.mockReturnValue(true);
+    mockedMarkEscrowFunded.mockRejectedValueOnce(new Error("db down"));
+
+    const response = await POST(
+      makeRequest(
+        JSON.stringify({
+          event: "charge.success",
+          data: { reference: "ESC-123", id: 1001 },
+        }),
+        "sig"
+      )
+    );
+    const payload = await response.json();
+
+    expect(response.status).toBe(500);
+    expect(payload.received).toBe(false);
+    expect(mockedWebhookEventUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: "FAILED",
+        }),
+      })
+    );
+    expect(mockedSendOpsAlert).toHaveBeenCalled();
   });
 
   it("short-circuits duplicate provider events", async () => {
@@ -194,13 +228,13 @@ describe("POST /api/webhooks/paystack", () => {
     expect(mockedMarkRefundFailed).toHaveBeenCalledWith("REF-999", "failed");
   });
 
-  it("returns 200 for malformed payload to avoid retry loops", async () => {
+  it("returns 500 for malformed payload", async () => {
     mockedVerifyWebhookSignature.mockReturnValue(true);
 
     const response = await POST(makeRequest("{invalid_json", "sig"));
     const payload = await response.json();
 
-    expect(response.status).toBe(200);
-    expect(payload.received).toBe(true);
+    expect(response.status).toBe(500);
+    expect(payload.received).toBe(false);
   });
 });

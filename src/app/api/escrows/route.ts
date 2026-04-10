@@ -6,10 +6,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { jsonSafe, toJsonSafe } from "@/lib/api-response";
 import { auth } from "@/lib/auth";
+import {
+    evaluateEscrowAmountByTier,
+    isIdentityBlockedBySanctions,
+} from "@/lib/compliance";
 import { db } from "@/lib/db";
 import { createEscrowOrInvite, getUserEscrows } from "@/lib/escrow-engine";
 import { runIdempotentJson } from "@/lib/idempotency";
-import { isKycVerified, requiresKycForEscrowAmount } from "@/lib/kyc";
+import { isKycVerified } from "@/lib/kyc";
 import { sendEmail } from "@/lib/mailer";
 import { consumeRateLimit, getRequestIp } from "@/lib/rate-limit";
 import { hasAdminPermission } from "@/lib/rbac";
@@ -70,27 +74,68 @@ export async function POST(req: NextRequest) {
             );
         }
 
-        if (requiresKycForEscrowAmount(validated.amount)) {
-            const user = await db.user.findUnique({
+        const [initiator, counterpartyUser] = await Promise.all([
+            db.user.findUnique({
                 where: { id: session.user.id },
-                select: { kycStatus: true },
-            });
+                select: { id: true, email: true, kycStatus: true },
+            }),
+            db.user.findUnique({
+                where: { email: counterpartyEmail },
+                select: { email: true },
+            }),
+        ]);
 
-            if (!user) {
-                return NextResponse.json({ error: "User not found" }, { status: 404 });
-            }
+        if (!initiator) {
+            return NextResponse.json({ error: "User not found" }, { status: 404 });
+        }
 
-            if (!isKycVerified(user.kycStatus)) {
-                return NextResponse.json(
-                    {
-                        error:
-                            "KYC verification is required before creating high-value escrows.",
-                        kycStatus: user.kycStatus,
-                        requiredMinAmountNgn: process.env.KYC_REQUIRED_MIN_AMOUNT_NGN || "100000",
+        if (isIdentityBlockedBySanctions(initiator.email)) {
+            return NextResponse.json(
+                { error: "Your account is restricted for compliance review." },
+                { status: 403 }
+            );
+        }
+
+        const counterpartyAddress = counterpartyUser?.email || counterpartyEmail;
+        if (isIdentityBlockedBySanctions(counterpartyAddress)) {
+            return NextResponse.json(
+                {
+                    error:
+                        "Counterparty is restricted by compliance controls. Contact support for review.",
+                },
+                { status: 403 }
+            );
+        }
+
+        if (!isKycVerified(initiator.kycStatus)) {
+            return NextResponse.json(
+                {
+                    error:
+                        "KYC verification is required before creating any escrow.",
+                    kycStatus: initiator.kycStatus,
+                    action: {
+                        type: "COMPLETE_KYC",
+                        href: "/dashboard/kyc",
                     },
-                    { status: 403 }
-                );
-            }
+                },
+                { status: 403 }
+            );
+        }
+
+        const tierCheck = evaluateEscrowAmountByTier({
+            amountNgn: validated.amount,
+            kycStatus: initiator.kycStatus,
+        });
+        if (!tierCheck.allowed) {
+            return NextResponse.json(
+                {
+                    error:
+                        "Escrow amount exceeds your current KYC tier limit. Complete additional verification.",
+                    kycStatus: initiator.kycStatus,
+                    tierLimitNgn: tierCheck.limitNgn,
+                },
+                { status: 403 }
+            );
         }
 
         return await runIdempotentJson<Record<string, unknown>>({

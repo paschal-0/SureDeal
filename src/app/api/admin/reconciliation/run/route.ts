@@ -73,8 +73,22 @@ export async function POST(req: NextRequest) {
     const limit = Number.isFinite(rawLimit)
       ? Math.min(Math.max(rawLimit, 1), 200)
       : 50;
+    const rawProviderBalance =
+      typeof body?.providerAvailableBalanceKobo === "number" ||
+      typeof body?.providerAvailableBalanceKobo === "string"
+        ? String(body.providerAvailableBalanceKobo)
+        : process.env.RECON_PROVIDER_AVAILABLE_BALANCE_KOBO;
+    const rawFreezeThreshold =
+      typeof body?.freezeThresholdKobo === "number" ||
+      typeof body?.freezeThresholdKobo === "string"
+        ? String(body.freezeThresholdKobo)
+        : process.env.RECONCILIATION_FREEZE_THRESHOLD_KOBO;
 
-    const summary = await runFinancialReconciliation({ limit });
+    const summary = await runFinancialReconciliation({
+      limit,
+      providerAvailableBalanceKobo: rawProviderBalance,
+      freezeThresholdKobo: rawFreezeThreshold,
+    });
 
     await writeAdminAuditLog({
       actorId,
@@ -87,6 +101,8 @@ export async function POST(req: NextRequest) {
       userAgent: req.headers.get("user-agent") || undefined,
       metadata: {
         limit,
+        providerAvailableBalanceKobo: rawProviderBalance || null,
+        freezeThresholdKobo: rawFreezeThreshold || null,
         cronAuthorized,
         summary,
       },

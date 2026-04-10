@@ -46,8 +46,20 @@ const BASE_NAV_ITEMS: readonly AdminNavItem[] = [
   },
   {
     group: "Ops",
+    label: "Operations Metrics",
+    href: "/dashboard/admin/operations/metrics",
+    permission: "OPERATIONS_RUN",
+  },
+  {
+    group: "Ops",
     label: "Audit Logs",
     href: "/dashboard/admin/audit",
+    permission: "AUDIT_READ",
+  },
+  {
+    group: "Ops",
+    label: "Compliance Report",
+    href: "/dashboard/admin/compliance/report",
     permission: "AUDIT_READ",
   },
   {

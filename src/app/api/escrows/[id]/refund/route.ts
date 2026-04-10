@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
+import { writeAdminAuditLog } from "@/lib/audit-log";
 import { db } from "@/lib/db";
 import { initiateEscrowRefund } from "@/lib/escrow-engine";
 import { runIdempotentJson } from "@/lib/idempotency";
@@ -64,6 +65,21 @@ export async function POST(
           initiatedById: session.user.id,
           reason: "Manual refund trigger",
         });
+
+        if (hasAdminPermission(session.user.role, "ESCROW_FORCE_ACTIONS")) {
+          await writeAdminAuditLog({
+            actorId: session.user.id,
+            action: "admin.escrow.refund.trigger",
+            targetType: "escrow",
+            targetId: id,
+            ipAddress: ip,
+            userAgent: req.headers.get("user-agent") || undefined,
+            metadata: {
+              initiated: result.initiated,
+              refunded: result.refunded,
+            },
+          });
+        }
 
         return {
           status: 200,

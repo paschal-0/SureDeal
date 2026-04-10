@@ -15,6 +15,7 @@ import {
     Prisma,
 } from "@prisma/client";
 import { db } from "./db";
+import { postEscrowLedgerJournal } from "./ledger";
 import { logger } from "./logger";
 import {
     notifyUsers,
@@ -27,6 +28,7 @@ import {
     initiateRefund,
     initiateTransfer,
 } from "./payments";
+import { isPayoutExecutionFrozen, shouldRequirePayoutApproval } from "./payout-policy";
 import { calculateFee, generateReference } from "./utils";
 
 const ESCROW_INVITE_EXPIRY_HOURS = 72;
@@ -641,7 +643,7 @@ export async function markEscrowFunded(
         });
 
         if (!existingFundingTx) {
-            await tx.transaction.create({
+            const fundingTx = await tx.transaction.create({
                 data: {
                     escrowId: escrow.id,
                     userId: escrow.buyerId,
@@ -653,6 +655,17 @@ export async function markEscrowFunded(
                     externalRef,
                     description: `Payment for escrow: ${escrow.title}`,
                 },
+                select: { id: true },
+            });
+
+            await postEscrowLedgerJournal({
+                escrowId: escrow.id,
+                eventType: "FUNDING_CONFIRMED",
+                idempotencyKey: fundingTx.id,
+                amountKobo: escrow.amount,
+                feeKobo: escrow.fee,
+                actorId: escrow.buyerId,
+                tx,
             });
         }
 
@@ -769,12 +782,31 @@ export async function openDisputeAtomically(params: {
             throw new Error("Escrow state changed during dispute creation. Retry.");
         }
 
+        const openedAt = new Date();
+        const firstResponseDueAt = new Date(openedAt.getTime() + 4 * 60 * 60 * 1000);
+        const evidenceDueAt = new Date(openedAt.getTime() + 48 * 60 * 60 * 1000);
+        const resolutionDueAt = new Date(openedAt.getTime() + 72 * 60 * 60 * 1000);
+
         const dispute = await tx.dispute.create({
             data: {
                 escrowId: params.escrowId,
                 openedById: params.openedById,
                 reason: params.reason,
                 description: params.description,
+                metadata: {
+                    queue: "trust_triage",
+                    openedAt: openedAt.toISOString(),
+                    firstResponseDueAt: firstResponseDueAt.toISOString(),
+                    evidenceDueAt: evidenceDueAt.toISOString(),
+                    resolutionDueAt: resolutionDueAt.toISOString(),
+                    playbookVersion: "v1",
+                    auditChecklist: {
+                        evidenceCollected: false,
+                        partiesNotified: true,
+                        adminAssigned: false,
+                        outcomeCommunicated: false,
+                    },
+                },
             },
         });
 
@@ -867,6 +899,38 @@ export async function initiateEscrowPayout(escrowId: string) {
         throw new Error("Invalid payout amount after fee deduction.");
     }
 
+    if (await isPayoutExecutionFrozen()) {
+        throw new Error("Payout execution is temporarily frozen pending reconciliation review.");
+    }
+
+    if (shouldRequirePayoutApproval(payoutAmount)) {
+        const queuedApprovalTransaction = await db.transaction.create({
+            data: {
+                escrowId: escrow.id,
+                userId: escrow.sellerId,
+                type: "PAYOUT",
+                status: "PENDING",
+                amount: payoutAmount,
+                currency: escrow.currency,
+                reference: generateReference("TXN"),
+                description: `Payout queued for approval: ${escrow.title}`,
+                metadata: {
+                    orchestrationStatus: "AWAITING_APPROVAL",
+                    approvalRequired: true,
+                    attempts: 0,
+                    initiatedAt: new Date().toISOString(),
+                },
+            },
+        });
+
+        return {
+            initiated: true,
+            settled: false,
+            requiresApproval: true,
+            payoutTransaction: queuedApprovalTransaction,
+        };
+    }
+
     const recipientCode = await createTransferRecipient({
         name: escrow.seller.name || "SureDeal Seller",
         accountNumber: escrow.seller.bankAccountNo,
@@ -898,11 +962,22 @@ export async function initiateEscrowPayout(escrowId: string) {
                 transferCode: transfer.transferCode,
                 recipientCode,
                 payoutReference,
+                orchestrationStatus: payoutStatus === "COMPLETED" ? "COMPLETED" : "QUEUED",
+                attempts: 0,
             },
         },
     });
 
     if (payoutStatus === "COMPLETED") {
+        await postEscrowLedgerJournal({
+            escrowId: escrow.id,
+            eventType: "PAYOUT_COMPLETED",
+            idempotencyKey: payoutTransaction.id,
+            amountKobo: escrow.amount,
+            feeKobo: escrow.fee,
+            actorId: escrow.buyerId,
+        });
+
         await transitionEscrow(
             escrow.id,
             EscrowStatus.SETTLED,
@@ -939,7 +1014,20 @@ export async function settleEscrowFromTransferWebhook(transferReference: string)
     if (payoutTxn.status !== "COMPLETED") {
         await db.transaction.update({
             where: { id: payoutTxn.id },
-            data: { status: "COMPLETED" },
+            data: {
+                status: "COMPLETED",
+                metadata:
+                    payoutTxn.metadata && typeof payoutTxn.metadata === "object"
+                        ? {
+                              ...(payoutTxn.metadata as Record<string, unknown>),
+                              orchestrationStatus: "COMPLETED",
+                              completedAt: new Date().toISOString(),
+                          }
+                        : {
+                              orchestrationStatus: "COMPLETED",
+                              completedAt: new Date().toISOString(),
+                          },
+            },
         });
     }
 
@@ -956,6 +1044,17 @@ export async function settleEscrowFromTransferWebhook(transferReference: string)
             escrow.buyerId,
             "Payout confirmed by transfer.success webhook"
         );
+    }
+
+    if (escrow) {
+        await postEscrowLedgerJournal({
+            escrowId: escrow.id,
+            eventType: "PAYOUT_COMPLETED",
+            idempotencyKey: payoutTxn.id,
+            amountKobo: escrow.amount,
+            feeKobo: escrow.fee,
+            actorId: escrow.buyerId,
+        });
     }
 
     return payoutTxn;
@@ -990,6 +1089,11 @@ export async function markPayoutFailed(
             status: "FAILED",
             metadata: {
                 ...previousMetadata,
+                orchestrationStatus: "RETRY",
+                attempts:
+                    typeof previousMetadata.attempts === "number"
+                        ? previousMetadata.attempts + 1
+                        : 1,
                 payoutFailureReason: reason || "Transfer failed",
                 payoutFailedAt: new Date().toISOString(),
             },
@@ -1152,6 +1256,15 @@ export async function initiateEscrowRefund(params: {
             params.initiatedById,
             "Refund completed after admin dispute decision"
         );
+
+        await postEscrowLedgerJournal({
+            escrowId: escrow.id,
+            eventType: "REFUND_COMPLETED",
+            idempotencyKey: refundTransaction.id,
+            amountKobo: escrow.amount,
+            feeKobo: escrow.fee,
+            actorId: params.initiatedById,
+        });
     }
 
     return {
@@ -1207,6 +1320,17 @@ export async function markRefundCompleted(
             escrow.buyerId,
             reason
         );
+    }
+
+    if (escrow) {
+        await postEscrowLedgerJournal({
+            escrowId: escrow.id,
+            eventType: "REFUND_COMPLETED",
+            idempotencyKey: refundTxn.id,
+            amountKobo: escrow.amount,
+            feeKobo: escrow.fee,
+            actorId: escrow.buyerId,
+        });
     }
 
     return refundTxn;
@@ -1294,6 +1418,29 @@ export async function updateDisputeStatusByAdmin(params: {
         data: {
             status: params.status,
             adminNotes: params.notes,
+            metadata:
+                dispute.metadata && typeof dispute.metadata === "object"
+                    ? {
+                          ...(dispute.metadata as Record<string, unknown>),
+                          lastAdminResponseAt: new Date().toISOString(),
+                          lastAdminStatus: params.status,
+                          auditChecklist: {
+                              ...((dispute.metadata as Record<string, unknown>).auditChecklist &&
+                              typeof (dispute.metadata as Record<string, unknown>).auditChecklist ===
+                                  "object"
+                                  ? ((dispute.metadata as Record<string, unknown>)
+                                        .auditChecklist as Record<string, unknown>)
+                                  : {}),
+                              adminAssigned: true,
+                          },
+                      }
+                    : {
+                          lastAdminResponseAt: new Date().toISOString(),
+                          lastAdminStatus: params.status,
+                          auditChecklist: {
+                              adminAssigned: true,
+                          },
+                      },
         },
     });
 
@@ -1385,6 +1532,39 @@ export async function resolveDisputeByAdmin(params: {
                         : "REFUND_TO_BUYER",
                 adminNotes: params.notes,
                 resolvedAt: new Date(),
+                metadata:
+                    dispute.metadata && typeof dispute.metadata === "object"
+                        ? {
+                              ...(dispute.metadata as Record<string, unknown>),
+                              resolvedById: params.adminId,
+                              outcomePlaybook:
+                                  params.decision === "RESOLVED_SELLER"
+                                      ? "RELEASE_TO_SELLER"
+                                      : "REFUND_TO_BUYER",
+                              outcomeCommunicatedAt: new Date().toISOString(),
+                              auditChecklist: {
+                                  ...((dispute.metadata as Record<string, unknown>).auditChecklist &&
+                                  typeof (dispute.metadata as Record<string, unknown>)
+                                      .auditChecklist === "object"
+                                      ? ((dispute.metadata as Record<string, unknown>)
+                                            .auditChecklist as Record<string, unknown>)
+                                      : {}),
+                                  outcomeCommunicated: true,
+                                  evidenceCollected: true,
+                              },
+                          }
+                        : {
+                              resolvedById: params.adminId,
+                              outcomePlaybook:
+                                  params.decision === "RESOLVED_SELLER"
+                                      ? "RELEASE_TO_SELLER"
+                                      : "REFUND_TO_BUYER",
+                              outcomeCommunicatedAt: new Date().toISOString(),
+                              auditChecklist: {
+                                  outcomeCommunicated: true,
+                                  evidenceCollected: true,
+                              },
+                          },
             },
         });
 

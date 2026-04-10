@@ -262,6 +262,10 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    if (processingErrors.length > 0) {
+      return NextResponse.json({ received: false }, { status: 500 });
+    }
+
     return NextResponse.json({ received: true });
   } catch (error) {
     if (providerEventRecordId) {
@@ -288,6 +292,6 @@ export async function POST(req: NextRequest) {
         error: error instanceof Error ? error.message : "unknown",
       },
     });
-    return NextResponse.json({ received: true });
+    return NextResponse.json({ received: false }, { status: 500 });
   }
 }

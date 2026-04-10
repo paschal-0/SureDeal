@@ -70,6 +70,14 @@ describe("POST /api/admin/reconciliation/run", () => {
       funding: { checked: 1, confirmed: 1 },
       payouts: { checked: 0, settled: 0, failed: 0 },
       refunds: { checked: 0, completed: 0, failed: 0 },
+      queue: { checked: 0, completed: 0, retried: 0, deadLettered: 0 },
+      ledger: { escrowsChecked: 0, escrowLiabilityTotalKobo: "0" },
+      controls: {
+        providerAvailableBalanceKobo: null,
+        platformExpectedBalanceKobo: "0",
+        varianceKobo: null,
+        payoutFreezeActivated: false,
+      },
       errors: [],
     });
 
@@ -77,7 +85,11 @@ describe("POST /api/admin/reconciliation/run", () => {
     const payload = await response.json();
 
     expect(response.status).toBe(200);
-    expect(mockedRunFinancialReconciliation).toHaveBeenCalledWith({ limit: 10 });
+    expect(mockedRunFinancialReconciliation).toHaveBeenCalledWith({
+      limit: 10,
+      providerAvailableBalanceKobo: undefined,
+      freezeThresholdKobo: undefined,
+    });
     expect(mockedWriteAdminAuditLog).toHaveBeenCalledTimes(1);
     expect(payload.message).toBe("Reconciliation completed");
   });
@@ -89,6 +101,14 @@ describe("POST /api/admin/reconciliation/run", () => {
       funding: { checked: 0, confirmed: 0 },
       payouts: { checked: 0, settled: 0, failed: 0 },
       refunds: { checked: 0, completed: 0, failed: 0 },
+      queue: { checked: 0, completed: 0, retried: 0, deadLettered: 0 },
+      ledger: { escrowsChecked: 0, escrowLiabilityTotalKobo: "0" },
+      controls: {
+        providerAvailableBalanceKobo: null,
+        platformExpectedBalanceKobo: "0",
+        varianceKobo: null,
+        payoutFreezeActivated: false,
+      },
       errors: [],
     });
 
@@ -104,5 +124,39 @@ describe("POST /api/admin/reconciliation/run", () => {
     expect(response.status).toBe(200);
     expect(mockedAuth).not.toHaveBeenCalled();
     expect(mockedWriteAdminAuditLog).toHaveBeenCalledTimes(1);
+  });
+
+  it("forwards provider balance and freeze threshold overrides", async () => {
+    mockedAuth.mockResolvedValue({
+      user: { id: "admin_1", role: "ADMIN" },
+    } as never);
+    mockedRunFinancialReconciliation.mockResolvedValue({
+      funding: { checked: 0, confirmed: 0 },
+      payouts: { checked: 0, settled: 0, failed: 0 },
+      refunds: { checked: 0, completed: 0, failed: 0 },
+      queue: { checked: 0, completed: 0, retried: 0, deadLettered: 0 },
+      ledger: { escrowsChecked: 0, escrowLiabilityTotalKobo: "0" },
+      controls: {
+        providerAvailableBalanceKobo: "100",
+        platformExpectedBalanceKobo: "100",
+        varianceKobo: "0",
+        payoutFreezeActivated: false,
+      },
+      errors: [],
+    } as never);
+
+    const response = await POST(
+      makeRequest({
+        providerAvailableBalanceKobo: "100",
+        freezeThresholdKobo: "10",
+      })
+    );
+
+    expect(response.status).toBe(200);
+    expect(mockedRunFinancialReconciliation).toHaveBeenCalledWith({
+      limit: 50,
+      providerAvailableBalanceKobo: "100",
+      freezeThresholdKobo: "10",
+    });
   });
 });
