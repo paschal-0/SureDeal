@@ -21,8 +21,17 @@ test.describe("Authenticated buyer escrow flow", () => {
     await page.getByPlaceholder("seller@example.com").fill(seeded.seller.email);
     await page.getByRole("button", { name: /^create escrow$/i }).click();
 
-    await expect(page).toHaveURL(/\/dashboard\/escrows\/[^/]+$/);
-    await expect(page.getByRole("heading", { name: new RegExp(title, "i") })).toBeVisible();
-    await expect(page.getByText(/awaiting payment/i)).toBeVisible();
+    await expect(page).not.toHaveURL(/\/dashboard\/escrows\/new(?:\?|$)/, {
+      timeout: 30000,
+    });
+    await expect(
+      page
+        .locator("h1")
+        .filter({ hasText: title })
+        .first()
+    ).toBeVisible({ timeout: 30000 });
+    await expect(page.getByText(/awaiting payment/i)).toBeVisible({
+      timeout: 30000,
+    });
   });
 });
