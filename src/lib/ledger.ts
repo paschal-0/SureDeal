@@ -112,11 +112,11 @@ function getAuditClient(params: LedgerPostParams) {
       })
     | undefined;
 
-  if (client?.adminAuditLog?.findFirst && client?.adminAuditLog?.create) {
+  if (client?.adminAuditLog) {
     return client.adminAuditLog;
   }
 
-  if (db.adminAuditLog?.findFirst && db.adminAuditLog?.create) {
+  if (db.adminAuditLog) {
     return db.adminAuditLog;
   }
 

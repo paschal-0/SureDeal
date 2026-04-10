@@ -1130,6 +1130,7 @@ export async function initiateEscrowRefund(params: {
             id: true,
             title: true,
             amount: true,
+            fee: true,
             currency: true,
             status: true,
             buyerId: true,

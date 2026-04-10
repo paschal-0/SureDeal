@@ -1,4 +1,4 @@
-import { DisputeStatus, EscrowStatus } from "@prisma/client";
+import { DisputeStatus, EscrowStatus, type Prisma } from "@prisma/client";
 import { db } from "./db";
 import { initiateEscrowPayout, transitionEscrow } from "./escrow-engine";
 import { logger } from "./logger";
@@ -193,6 +193,7 @@ export async function runEscrowLifecycleAutomation(options?: {
       id: true,
       escrowId: true,
       status: true,
+      metadata: true,
       escrow: {
         select: {
           id: true,
@@ -210,26 +211,23 @@ export async function runEscrowLifecycleAutomation(options?: {
 
   for (const dispute of staleDisputes) {
     try {
+      const currentMetadata =
+        dispute.metadata &&
+        typeof dispute.metadata === "object" &&
+        !Array.isArray(dispute.metadata)
+          ? (dispute.metadata as Prisma.JsonObject)
+          : {};
+
       await db.dispute.update({
         where: { id: dispute.id },
         data: {
           status: "ESCALATED",
           adminNotes: `Auto-escalated after ${disputeEscalationDays} days without resolution.`,
-          metadata:
-            dispute &&
-            typeof dispute === "object" &&
-            "metadata" in dispute &&
-            dispute.metadata &&
-            typeof dispute.metadata === "object"
-              ? ({
-                  ...(dispute.metadata as Record<string, unknown>),
-                  escalatedAt: new Date().toISOString(),
-                  escalationReason: "stale_dispute_sla_breach",
-                } as Record<string, unknown>)
-              : ({
-                  escalatedAt: new Date().toISOString(),
-                  escalationReason: "stale_dispute_sla_breach",
-                } as Record<string, unknown>),
+          metadata: {
+            ...currentMetadata,
+            escalatedAt: new Date().toISOString(),
+            escalationReason: "stale_dispute_sla_breach",
+          } as Prisma.InputJsonValue,
         },
       });
       summary.disputes.escalated += 1;
