@@ -22,7 +22,7 @@ test.describe("Authenticated buyer escrow flow", () => {
     await page.getByRole("button", { name: /^create escrow$/i }).click();
 
     await expect(page).toHaveURL(/\/dashboard\/escrows\/[^/]+$/);
-    await expect(page.getByRole("heading", { name: title })).toBeVisible();
+    await expect(page.getByRole("heading", { name: new RegExp(title, "i") })).toBeVisible();
     await expect(page.getByText(/awaiting payment/i)).toBeVisible();
   });
 });
