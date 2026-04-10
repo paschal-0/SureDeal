@@ -95,8 +95,8 @@ export async function seedBuyerSellerScenario(): Promise<BuyerSellerSeed> {
     await waitForDatabaseReady(prisma);
 
     const suffix = uid("buyer-seller");
-    const buyerEmail = `buyer.${suffix}@suredeal.e2e`;
-    const sellerEmail = `seller.${suffix}@suredeal.e2e`;
+    const buyerEmail = `buyer.${suffix}@suredeal.test`;
+    const sellerEmail = `seller.${suffix}@suredeal.test`;
 
     const buyer = await upsertTestUser({
       prisma,
@@ -132,9 +132,9 @@ export async function seedAdminDisputeScenario(): Promise<AdminDisputeSeed> {
     await waitForDatabaseReady(prisma);
 
     const suffix = uid("admin-dispute");
-    const adminEmail = `admin.${suffix}@suredeal.e2e`;
-    const buyerEmail = `buyer.${suffix}@suredeal.e2e`;
-    const sellerEmail = `seller.${suffix}@suredeal.e2e`;
+    const adminEmail = `admin.${suffix}@suredeal.test`;
+    const buyerEmail = `buyer.${suffix}@suredeal.test`;
+    const sellerEmail = `seller.${suffix}@suredeal.test`;
 
     const admin = await upsertTestUser({
       prisma,
