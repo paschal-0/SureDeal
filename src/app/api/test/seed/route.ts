@@ -23,12 +23,15 @@ async function upsertTestUser(input: {
   name: string;
   password: string;
   role: "BUYER" | "SELLER" | "ADMIN" | "SUPER_ADMIN" | "TRUST_ADMIN" | "OPS_ADMIN";
+  kycStatus?: "NONE" | "PENDING" | "VERIFIED" | "REJECTED";
   bankName?: string;
   bankCode?: string;
   bankAccountNo?: string;
   bankAccountName?: string;
 }) {
   const hashed = await bcrypt.hash(input.password, 12);
+  const kycStatus = input.kycStatus ?? "VERIFIED";
+  const bvn = kycStatus === "VERIFIED" ? "12345678901" : null;
 
   return input.prisma.user.upsert({
     where: { email: input.email },
@@ -36,6 +39,8 @@ async function upsertTestUser(input: {
       name: input.name,
       password: hashed,
       role: input.role,
+      kycStatus,
+      bvn,
       bankName: input.bankName,
       bankCode: input.bankCode,
       bankAccountNo: input.bankAccountNo,
@@ -46,6 +51,8 @@ async function upsertTestUser(input: {
       name: input.name,
       password: hashed,
       role: input.role,
+      kycStatus,
+      bvn,
       bankName: input.bankName,
       bankCode: input.bankCode,
       bankAccountNo: input.bankAccountNo,
