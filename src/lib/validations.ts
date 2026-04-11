@@ -285,12 +285,14 @@ export const notificationPreferencesSchema = z
         inAppEnabled: z.boolean().optional(),
         emailEnabled: z.boolean().optional(),
         smsEnabled: z.boolean().optional(),
+        pushEnabled: z.boolean().optional(),
     })
     .refine(
         (value) =>
             typeof value.inAppEnabled === "boolean" ||
             typeof value.emailEnabled === "boolean" ||
-            typeof value.smsEnabled === "boolean",
+            typeof value.smsEnabled === "boolean" ||
+            typeof value.pushEnabled === "boolean",
         {
             message: "At least one preference field is required",
         }

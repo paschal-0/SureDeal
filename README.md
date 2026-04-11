@@ -96,6 +96,7 @@ cp .env.example .env
 - `NEXTAUTH_SECRET`
 - `NEXT_PUBLIC_APP_URL`
 - `PAYSTACK_SECRET_KEY`
+- `DATA_ENCRYPTION_KEY` (32-byte key for app-level AES-256 field encryption)
 
 ### Commonly required for feature-complete local testing
 - `PAYSTACK_PUBLIC_KEY`

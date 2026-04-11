@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { NextRequest } from "next/server";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { isEncryptedValue } from "@/lib/encryption";
 import { resolveBankAccount } from "@/lib/payments";
 import { GET, PATCH } from "./route";
 
@@ -100,11 +101,14 @@ describe("/api/users/me", () => {
         data: expect.objectContaining({
           bankCode: "058",
           bankName: "Guaranty Trust Bank",
-          bankAccountNo: "0123456789",
-          bankAccountName: "Jane Doe",
+          bankAccountNo: expect.any(String),
+          bankAccountName: expect.any(String),
         }),
       })
     );
+    const updatePayload = mockedDb.user.update.mock.calls[0]?.[0];
+    expect(isEncryptedValue(updatePayload?.data?.bankAccountNo)).toBe(true);
+    expect(isEncryptedValue(updatePayload?.data?.bankAccountName)).toBe(true);
     expect(payload.user.bankAccountName).toBe("Jane Doe");
   });
 

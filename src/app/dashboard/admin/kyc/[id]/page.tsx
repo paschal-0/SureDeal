@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { decryptNullable } from "@/lib/encryption";
 import { hasAdminPermission, hasAdminRole } from "@/lib/rbac";
 import { AdminKycDeepReviewClient } from "./review-client";
 
@@ -132,6 +133,7 @@ export default async function AdminKycDeepReviewPage({
 
   const statusMeta = STATUS_META[user.kycStatus];
   const displayName = user.name || user.email;
+  const decryptedBvn = decryptNullable(user.bvn);
   const reviewerCount = reviewedBy.length;
   const metadataRows = [
     {
@@ -140,8 +142,8 @@ export default async function AdminKycDeepReviewPage({
     },
     {
       label: "ID Number",
-      value: user.bvn
-        ? `NG-${user.bvn.slice(0, 3)}-${user.bvn.slice(-4)}`
+      value: decryptedBvn
+        ? `NG-${decryptedBvn.slice(0, 3)}-${decryptedBvn.slice(-4)}`
         : `UK-${user.id.slice(0, 3).toUpperCase()}-${user.id.slice(-4).toUpperCase()}`,
     },
     {

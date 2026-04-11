@@ -8,6 +8,7 @@ const DEFAULT_PREFERENCES = {
   inAppEnabled: true,
   emailEnabled: true,
   smsEnabled: false,
+  pushEnabled: false,
 };
 
 export async function GET() {
@@ -23,6 +24,7 @@ export async function GET() {
         inAppEnabled: true,
         emailEnabled: true,
         smsEnabled: true,
+        pushEnabled: true,
         updatedAt: true,
       },
     });
@@ -61,6 +63,7 @@ export async function PATCH(req: NextRequest) {
         inAppEnabled: validated.inAppEnabled ?? DEFAULT_PREFERENCES.inAppEnabled,
         emailEnabled: validated.emailEnabled ?? DEFAULT_PREFERENCES.emailEnabled,
         smsEnabled: validated.smsEnabled ?? DEFAULT_PREFERENCES.smsEnabled,
+        pushEnabled: validated.pushEnabled ?? DEFAULT_PREFERENCES.pushEnabled,
       },
       update: {
         ...(typeof validated.inAppEnabled === "boolean"
@@ -72,11 +75,15 @@ export async function PATCH(req: NextRequest) {
         ...(typeof validated.smsEnabled === "boolean"
           ? { smsEnabled: validated.smsEnabled }
           : {}),
+        ...(typeof validated.pushEnabled === "boolean"
+          ? { pushEnabled: validated.pushEnabled }
+          : {}),
       },
       select: {
         inAppEnabled: true,
         emailEnabled: true,
         smsEnabled: true,
+        pushEnabled: true,
         updatedAt: true,
       },
     });
@@ -102,4 +109,3 @@ export async function PATCH(req: NextRequest) {
     );
   }
 }
-

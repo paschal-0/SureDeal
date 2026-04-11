@@ -7,6 +7,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { jsonSafe } from "@/lib/api-response";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { decryptNullable } from "@/lib/encryption";
 import {
     transitionEscrow,
     markDelivered,
@@ -82,13 +83,14 @@ export async function GET(
         }
 
         const canViewSellerBankContext = isAdmin || escrow.sellerId === session.user.id;
+        const sellerBankAccountNo = decryptNullable(escrow.seller.bankAccountNo);
         const escrowResponse = {
             ...escrow,
             seller: {
                 ...escrow.seller,
                 bankAccountNo: undefined,
                 bankAccountNoMasked: canViewSellerBankContext
-                    ? maskBankAccount(escrow.seller.bankAccountNo)
+                    ? maskBankAccount(sellerBankAccountNo)
                     : null,
             },
         };

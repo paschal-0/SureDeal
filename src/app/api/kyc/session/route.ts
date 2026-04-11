@@ -3,6 +3,7 @@ import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { getCurrentKycSessionForUser, recordKycSessionCreated } from "@/lib/kyc-flow";
 import { createKycVerificationSession } from "@/lib/kyc-provider";
+import { encryptString } from "@/lib/encryption";
 import { startKycSessionSchema } from "@/lib/validations";
 import { logger } from "@/lib/logger";
 
@@ -80,6 +81,7 @@ export async function POST(req: NextRequest) {
       where: { id: user.id },
       data: {
         kycStatus: "PENDING",
+        bvn: encryptString(validated.bvn),
       },
     });
 

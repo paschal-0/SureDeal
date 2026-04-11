@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { decryptNullable } from "@/lib/encryption";
 import { Bell, Handshake, Home, Menu, Settings, UserCircle2 } from "lucide-react";
 import { SettingsForm } from "./form-client";
 
@@ -30,6 +31,7 @@ export default async function SettingsPage() {
       inAppEnabled: true,
       emailEnabled: true,
       smsEnabled: true,
+      pushEnabled: true,
     },
   });
 
@@ -93,12 +95,17 @@ export default async function SettingsPage() {
 
       <main className="mx-auto max-w-screen-xl px-6 py-12 md:py-20">
         <SettingsForm
-          user={user}
+          user={{
+            ...user,
+            bankAccountNo: decryptNullable(user.bankAccountNo),
+            bankAccountName: decryptNullable(user.bankAccountName),
+          }}
           notificationPreferences={
             notificationPreferences ?? {
               inAppEnabled: true,
               emailEnabled: true,
               smsEnabled: false,
+              pushEnabled: false,
             }
           }
         />

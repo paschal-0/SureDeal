@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { db } from "@/lib/db";
 import { sendEmail } from "@/lib/mailer";
+import { sendWebPushNotification } from "@/lib/push";
 import { sendSms } from "@/lib/sms";
 import {
   notifyEscrowCreated,
@@ -12,6 +13,10 @@ vi.mock("@/lib/db", () => ({
   db: {
     notificationPreference: {
       findMany: vi.fn(),
+    },
+    pushSubscription: {
+      findMany: vi.fn(),
+      deleteMany: vi.fn(),
     },
     user: {
       findMany: vi.fn(),
@@ -26,6 +31,11 @@ vi.mock("@/lib/mailer", () => ({
   sendEmail: vi.fn(),
 }));
 
+vi.mock("@/lib/push", () => ({
+  isWebPushConfigured: vi.fn(() => true),
+  sendWebPushNotification: vi.fn(),
+}));
+
 vi.mock("@/lib/sms", () => ({
   sendSms: vi.fn(),
 }));
@@ -33,12 +43,15 @@ vi.mock("@/lib/sms", () => ({
 describe("notifications service", () => {
   const mockedDb = vi.mocked(db, true);
   const mockedSendEmail = vi.mocked(sendEmail);
+  const mockedSendWebPush = vi.mocked(sendWebPushNotification);
   const mockedSendSms = vi.mocked(sendSms);
 
   beforeEach(() => {
     vi.clearAllMocks();
     process.env.SMS_NOTIFICATIONS_ENABLED = "0";
     mockedDb.notificationPreference.findMany.mockResolvedValue([]);
+    mockedDb.pushSubscription.findMany.mockResolvedValue([]);
+    mockedDb.pushSubscription.deleteMany.mockResolvedValue({ count: 0 } as never);
     mockedDb.user.findMany.mockResolvedValue([
       {
         id: "buyer_1",
@@ -53,6 +66,11 @@ describe("notifications service", () => {
         name: "Seller One",
       },
     ] as never);
+    mockedSendWebPush.mockResolvedValue({
+      delivered: true,
+      stale: false,
+      skipped: false,
+    } as never);
   });
 
   it("writes escrow created notifications for buyer and seller", async () => {
@@ -68,6 +86,7 @@ describe("notifications service", () => {
     expect(payload?.data).toHaveLength(2);
     expect(mockedSendEmail).not.toHaveBeenCalled();
     expect(mockedSendSms).not.toHaveBeenCalled();
+    expect(mockedSendWebPush).not.toHaveBeenCalled();
   });
 
   it("writes escrow funded notifications for both parties", async () => {
@@ -86,6 +105,7 @@ describe("notifications service", () => {
     expect(payload?.data[0]?.type).toBe("ESCROW_FUNDED");
     expect(mockedSendEmail).toHaveBeenCalledTimes(2);
     expect(mockedSendSms).not.toHaveBeenCalled();
+    expect(mockedSendWebPush).not.toHaveBeenCalled();
   });
 
   it("writes delivered notification only to buyer", async () => {
@@ -103,6 +123,7 @@ describe("notifications service", () => {
     expect(payload?.data[0]?.type).toBe("ESCROW_DELIVERED");
     expect(mockedSendEmail).toHaveBeenCalledTimes(1);
     expect(mockedSendSms).not.toHaveBeenCalled();
+    expect(mockedSendWebPush).not.toHaveBeenCalled();
   });
 
   it("sends SMS for critical events when enabled", async () => {
@@ -133,6 +154,77 @@ describe("notifications service", () => {
     expect(mockedSendSms).toHaveBeenCalledTimes(2);
   });
 
+  it("sends device push notifications when enabled and subscription exists", async () => {
+    mockedDb.notificationPreference.findMany.mockResolvedValue([
+      {
+        userId: "buyer_1",
+        inAppEnabled: true,
+        emailEnabled: true,
+        smsEnabled: false,
+        pushEnabled: true,
+      },
+    ] as never);
+    mockedDb.pushSubscription.findMany.mockResolvedValue([
+      {
+        id: "push_1",
+        userId: "buyer_1",
+        endpoint: "https://push.example/buyer",
+        p256dh: "p256dh",
+        auth: "auth",
+      },
+    ] as never);
+
+    await notifyEscrowStatusChanged({
+      escrowId: "esc_1",
+      title: "MacBook Sale",
+      status: "DELIVERED",
+      buyerId: "buyer_1",
+      sellerId: "seller_1",
+    });
+
+    expect(mockedSendWebPush).toHaveBeenCalledTimes(1);
+  });
+
+  it("removes stale push subscriptions", async () => {
+    mockedDb.notificationPreference.findMany.mockResolvedValue([
+      {
+        userId: "buyer_1",
+        inAppEnabled: true,
+        emailEnabled: true,
+        smsEnabled: false,
+        pushEnabled: true,
+      },
+    ] as never);
+    mockedDb.pushSubscription.findMany.mockResolvedValue([
+      {
+        id: "push_1",
+        userId: "buyer_1",
+        endpoint: "https://push.example/buyer",
+        p256dh: "p256dh",
+        auth: "auth",
+      },
+    ] as never);
+    mockedSendWebPush.mockResolvedValueOnce({
+      delivered: false,
+      stale: true,
+      skipped: false,
+    } as never);
+
+    await notifyEscrowStatusChanged({
+      escrowId: "esc_1",
+      title: "MacBook Sale",
+      status: "DELIVERED",
+      buyerId: "buyer_1",
+      sellerId: "seller_1",
+    });
+
+    expect(mockedDb.pushSubscription.deleteMany).toHaveBeenCalledWith({
+      where: {
+        id: { in: ["push_1"] },
+      },
+    });
+  });
+
   it("respects in-app notification preference opt-out", async () => {
     mockedDb.notificationPreference.findMany.mockResolvedValue([
       {
@@ -140,12 +232,14 @@ describe("notifications service", () => {
         inAppEnabled: false,
         emailEnabled: true,
         smsEnabled: false,
+        pushEnabled: false,
       },
       {
         userId: "seller_1",
         inAppEnabled: false,
         emailEnabled: true,
         smsEnabled: false,
+        pushEnabled: false,
       },
     ] as never);
 

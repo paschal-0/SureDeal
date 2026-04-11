@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { NextRequest } from "next/server";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { isEncryptedValue } from "@/lib/encryption";
 import { getCurrentKycSessionForUser, recordKycSessionCreated } from "@/lib/kyc-flow";
 import { createKycVerificationSession } from "@/lib/kyc-provider";
 import { GET, POST } from "./route";
@@ -102,10 +103,17 @@ describe("/api/kyc/session", () => {
 
     expect(response.status).toBe(201);
     expect(payload.session.sessionId).toBe("KYC-1");
-    expect(mockedDb.user.update).toHaveBeenCalledWith({
-      where: { id: "usr_1" },
-      data: { kycStatus: "PENDING" },
-    });
+    expect(mockedDb.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "usr_1" },
+        data: expect.objectContaining({
+          kycStatus: "PENDING",
+          bvn: expect.any(String),
+        }),
+      })
+    );
+    const updatePayload = mockedDb.user.update.mock.calls[0]?.[0];
+    expect(isEncryptedValue(updatePayload?.data?.bvn)).toBe(true);
     expect(mockedRecordCreated).toHaveBeenCalled();
   });
 });

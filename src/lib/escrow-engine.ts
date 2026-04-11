@@ -15,6 +15,7 @@ import {
     Prisma,
 } from "@prisma/client";
 import { db } from "./db";
+import { decryptNullable } from "./encryption";
 import { postEscrowLedgerJournal } from "./ledger";
 import { logger } from "./logger";
 import {
@@ -890,7 +891,8 @@ export async function initiateEscrowPayout(escrowId: string) {
         };
     }
 
-    if (!escrow.seller.bankCode || !escrow.seller.bankAccountNo) {
+    const sellerBankAccountNo = decryptNullable(escrow.seller.bankAccountNo);
+    if (!escrow.seller.bankCode || !sellerBankAccountNo) {
         throw new Error("Seller payout details are incomplete.");
     }
 
@@ -933,7 +935,7 @@ export async function initiateEscrowPayout(escrowId: string) {
 
     const recipientCode = await createTransferRecipient({
         name: escrow.seller.name || "SureDeal Seller",
-        accountNumber: escrow.seller.bankAccountNo,
+        accountNumber: sellerBankAccountNo,
         bankCode: escrow.seller.bankCode,
     });
 

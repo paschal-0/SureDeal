@@ -2,6 +2,7 @@ import { EscrowStatus, NotificationType, Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { logger } from "@/lib/logger";
 import { sendEmail } from "@/lib/mailer";
+import { isWebPushConfigured, sendWebPushNotification } from "@/lib/push";
 import { sendSms } from "@/lib/sms";
 
 interface NotificationInput {
@@ -17,12 +18,14 @@ interface NotificationPreferenceFlags {
   inAppEnabled: boolean;
   emailEnabled: boolean;
   smsEnabled: boolean;
+  pushEnabled: boolean;
 }
 
 const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferenceFlags = {
   inAppEnabled: true,
   emailEnabled: true,
   smsEnabled: false,
+  pushEnabled: false,
 };
 
 function toPrismaJsonValue(value: unknown): Prisma.InputJsonValue | null {
@@ -73,6 +76,7 @@ async function getNotificationPreferenceMap(userIds: string[]) {
       inAppEnabled: true,
       emailEnabled: true,
       smsEnabled: true,
+      pushEnabled: true,
     },
   });
 
@@ -86,6 +90,7 @@ async function getNotificationPreferenceMap(userIds: string[]) {
       inAppEnabled: row.inAppEnabled,
       emailEnabled: row.emailEnabled,
       smsEnabled: row.smsEnabled,
+      pushEnabled: row.pushEnabled,
     });
   }
 
@@ -107,6 +112,18 @@ const SMS_NOTIFICATION_TYPES = new Set<NotificationType>([
   "DISPUTE_OPENED",
   "DISPUTE_RESOLVED",
   "PAYOUT_SENT",
+]);
+
+const PUSH_NOTIFICATION_TYPES = new Set<NotificationType>([
+  "ESCROW_FUNDED",
+  "ESCROW_DELIVERED",
+  "ESCROW_COMPLETED",
+  "DISPUTE_OPENED",
+  "DISPUTE_RESOLVED",
+  "PAYOUT_SENT",
+  "KYC_APPROVED",
+  "KYC_REJECTED",
+  "SYSTEM",
 ]);
 
 function shouldSendNotificationEmails() {
@@ -236,6 +253,84 @@ async function sendNotificationSms(
   );
 }
 
+async function sendNotificationPush(
+  notifications: NotificationInput[],
+  preferencesByUserId: Map<string, NotificationPreferenceFlags>
+) {
+  if (!isWebPushConfigured()) {
+    return;
+  }
+
+  const pushEligible = notifications.filter(
+    (notification) =>
+      PUSH_NOTIFICATION_TYPES.has(notification.type) &&
+      (preferencesByUserId.get(notification.userId)?.pushEnabled ?? false)
+  );
+  if (pushEligible.length === 0) {
+    return;
+  }
+
+  const subscriptions = await db.pushSubscription.findMany({
+    where: {
+      userId: {
+        in: dedupeUserIds(pushEligible.map((notification) => notification.userId)),
+      },
+    },
+    select: {
+      id: true,
+      userId: true,
+      endpoint: true,
+      p256dh: true,
+      auth: true,
+    },
+  });
+  if (subscriptions.length === 0) {
+    return;
+  }
+
+  const subscriptionsByUserId = new Map<string, typeof subscriptions>();
+  for (const subscription of subscriptions) {
+    const bucket = subscriptionsByUserId.get(subscription.userId) || [];
+    bucket.push(subscription);
+    subscriptionsByUserId.set(subscription.userId, bucket);
+  }
+
+  const staleSubscriptionIds: string[] = [];
+  const dispatches = pushEligible.flatMap((notification) => {
+    const targets = subscriptionsByUserId.get(notification.userId) || [];
+    return targets.map(async (subscription) => {
+      const result = await sendWebPushNotification({
+        subscription: {
+          endpoint: subscription.endpoint,
+          p256dh: subscription.p256dh,
+          auth: subscription.auth,
+        },
+        payload: {
+          title: notification.title,
+          message: notification.message,
+          link: notification.link,
+          type: notification.type,
+          metadata: notification.metadata,
+        },
+      });
+
+      if (result.stale) {
+        staleSubscriptionIds.push(subscription.id);
+      }
+    });
+  });
+
+  await Promise.allSettled(dispatches);
+
+  if (staleSubscriptionIds.length > 0) {
+    await db.pushSubscription.deleteMany({
+      where: {
+        id: { in: [...new Set(staleSubscriptionIds)] },
+      },
+    });
+  }
+}
+
 export async function notifyUsers(notifications: NotificationInput[]) {
   if (notifications.length === 0) {
     return;
@@ -288,6 +383,15 @@ export async function notifyUsers(notifications: NotificationInput[]) {
     await sendNotificationSms(notifications, preferencesByUserId);
   } catch (error) {
     logger.warn("Notification SMS dispatch failed", {
+      count: notifications.length,
+      error: error instanceof Error ? error.message : "unknown",
+    });
+  }
+
+  try {
+    await sendNotificationPush(notifications, preferencesByUserId);
+  } catch (error) {
+    logger.warn("Notification push dispatch failed", {
       count: notifications.length,
       error: error instanceof Error ? error.message : "unknown",
     });

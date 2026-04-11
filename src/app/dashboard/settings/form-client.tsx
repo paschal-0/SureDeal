@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   BellRing,
@@ -32,7 +32,24 @@ interface SettingsFormProps {
     inAppEnabled: boolean;
     emailEnabled: boolean;
     smsEnabled: boolean;
+    pushEnabled: boolean;
   };
+}
+
+function supportsDevicePush() {
+  return (
+    typeof window !== "undefined" &&
+    "serviceWorker" in navigator &&
+    "PushManager" in window &&
+    "Notification" in window
+  );
+}
+
+function base64UrlToUint8Array(base64Url: string) {
+  const padding = "=".repeat((4 - (base64Url.length % 4)) % 4);
+  const base64 = (base64Url + padding).replace(/-/g, "+").replace(/_/g, "/");
+  const rawData = window.atob(base64);
+  return Uint8Array.from([...rawData].map((char) => char.charCodeAt(0)));
 }
 
 const ROLE_LABEL: Record<string, string> = {
@@ -60,6 +77,12 @@ export function SettingsForm({ user, notificationPreferences }: SettingsFormProp
     bankAccountNo: user.bankAccountNo || "",
     bankAccountName: user.bankAccountName || "",
   });
+  const [savedPreferences, setSavedPreferences] = useState({
+    inAppEnabled: notificationPreferences.inAppEnabled,
+    emailEnabled: notificationPreferences.emailEnabled,
+    smsEnabled: notificationPreferences.smsEnabled,
+    pushEnabled: notificationPreferences.pushEnabled,
+  });
 
   const [form, setForm] = useState({
     name: savedProfile.name,
@@ -71,6 +94,7 @@ export function SettingsForm({ user, notificationPreferences }: SettingsFormProp
     inAppEnabled: notificationPreferences.inAppEnabled,
     emailEnabled: notificationPreferences.emailEnabled,
     smsEnabled: notificationPreferences.smsEnabled,
+    pushEnabled: notificationPreferences.pushEnabled,
   });
 
   const [bio, setBio] = useState(
@@ -79,11 +103,25 @@ export function SettingsForm({ user, notificationPreferences }: SettingsFormProp
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const [pushSupport, setPushSupport] = useState(false);
+  const [pushPermission, setPushPermission] = useState<
+    NotificationPermission | "unsupported"
+  >("unsupported");
 
   const selectedBank = useMemo(
     () => NIGERIAN_BANKS.find((bank) => bank.code === form.bankCode),
     [form.bankCode]
   );
+
+  useEffect(() => {
+    if (!supportsDevicePush()) {
+      setPushSupport(false);
+      setPushPermission("unsupported");
+      return;
+    }
+    setPushSupport(true);
+    setPushPermission(Notification.permission);
+  }, []);
 
   const hasBankDraft = Boolean(form.bankCode || form.bankAccountNo);
   const bankDetailsChanged =
@@ -96,6 +134,84 @@ export function SettingsForm({ user, notificationPreferences }: SettingsFormProp
     ? `Checking •••• ${accountPreview.slice(-4)}`
     : "Add account number";
 
+  const ensurePushSubscription = async () => {
+    if (!supportsDevicePush()) {
+      throw new Error("Push notifications are not supported on this device/browser.");
+    }
+
+    const vapidPublicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
+    if (!vapidPublicKey) {
+      throw new Error("Push is not configured yet. Contact support.");
+    }
+
+    let permission = Notification.permission;
+    if (permission !== "granted") {
+      permission = await Notification.requestPermission();
+      setPushPermission(permission);
+    }
+    if (permission !== "granted") {
+      throw new Error("Notification permission is required to enable device push.");
+    }
+
+    const registration = await navigator.serviceWorker.register("/sw.js");
+    let subscription = await registration.pushManager.getSubscription();
+    if (!subscription) {
+      subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: base64UrlToUint8Array(vapidPublicKey),
+      });
+    }
+
+    const serialized = subscription.toJSON();
+    const endpoint = serialized.endpoint;
+    const p256dh = serialized.keys?.p256dh;
+    const authKey = serialized.keys?.auth;
+    if (!endpoint || !p256dh || !authKey) {
+      throw new Error("Failed to create a valid push subscription.");
+    }
+
+    const response = await fetch("/api/users/me/push-subscriptions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        endpoint,
+        keys: {
+          p256dh,
+          auth: authKey,
+        },
+        userAgent: navigator.userAgent,
+      }),
+    });
+
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(payload.error || "Unable to save push subscription.");
+    }
+  };
+
+  const removePushSubscriptionFromDevice = async () => {
+    if (!supportsDevicePush()) return;
+    const registration = await navigator.serviceWorker.getRegistration("/sw.js");
+    const fallbackRegistration =
+      registration || (await navigator.serviceWorker.getRegistration());
+    if (!fallbackRegistration) return;
+
+    const subscription = await fallbackRegistration.pushManager.getSubscription();
+    if (!subscription) return;
+
+    try {
+      await fetch("/api/users/me/push-subscriptions", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ endpoint: subscription.endpoint }),
+      });
+    } catch {
+      // Best effort only.
+    }
+
+    await subscription.unsubscribe().catch(() => undefined);
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
@@ -107,6 +223,10 @@ export function SettingsForm({ user, notificationPreferences }: SettingsFormProp
         setError("Provide both bank and account number to update payout details.");
         setLoading(false);
         return;
+      }
+
+      if (form.pushEnabled) {
+        await ensurePushSubscription();
       }
 
       const profilePayload: Record<string, string | undefined> = {
@@ -158,6 +278,7 @@ export function SettingsForm({ user, notificationPreferences }: SettingsFormProp
           inAppEnabled: form.inAppEnabled,
           emailEnabled: form.emailEnabled,
           smsEnabled: form.smsEnabled,
+          pushEnabled: form.pushEnabled,
         }),
       });
 
@@ -168,9 +289,20 @@ export function SettingsForm({ user, notificationPreferences }: SettingsFormProp
         return;
       }
 
+      setSavedPreferences({
+        inAppEnabled: preferencesData.preferences?.inAppEnabled ?? form.inAppEnabled,
+        emailEnabled: preferencesData.preferences?.emailEnabled ?? form.emailEnabled,
+        smsEnabled: preferencesData.preferences?.smsEnabled ?? form.smsEnabled,
+        pushEnabled: preferencesData.preferences?.pushEnabled ?? form.pushEnabled,
+      });
+
+      if (!form.pushEnabled && savedPreferences.pushEnabled) {
+        await removePushSubscriptionFromDevice();
+      }
+
       setSuccess("Settings updated successfully.");
-    } catch {
-      setError("Something went wrong. Please try again.");
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Something went wrong. Please try again.");
     } finally {
       setLoading(false);
     }
@@ -436,13 +568,29 @@ export function SettingsForm({ user, notificationPreferences }: SettingsFormProp
             />
 
             <ToggleCard
-              title="SMS Marketing"
-              description="New feature updates and offers"
+              title="SMS Alerts"
+              description="Critical alerts for disputes and payouts"
               enabled={form.smsEnabled}
               onToggle={() => setForm((prev) => ({ ...prev, smsEnabled: !prev.smsEnabled }))}
               icon={<MessageSquare className="h-5 w-5 text-[#444935] dark:text-[#9EA8CC]" />}
             />
+
+            <ToggleCard
+              title="Device Push"
+              description="Native browser/device notifications on this device"
+              enabled={form.pushEnabled}
+              onToggle={() => setForm((prev) => ({ ...prev, pushEnabled: !prev.pushEnabled }))}
+              icon={<BellRing className="h-5 w-5 text-[#444935] dark:text-[#9EA8CC]" />}
+            />
           </div>
+
+          <p className="text-xs text-[#747963] dark:text-[#8B97B5]">
+            Device support:{" "}
+            <span className="font-semibold text-[#191C18] dark:text-[#EFF2EB]">
+              {pushSupport ? "Supported" : "Not supported"}
+            </span>{" "}
+            {pushSupport ? `• Permission: ${pushPermission}` : ""}
+          </p>
         </section>
 
         <section id="security" className="space-y-8">

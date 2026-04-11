@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { decryptNullable, encryptString } from "@/lib/encryption";
 import { updateProfileSchema } from "@/lib/validations";
 import { logger } from "@/lib/logger";
 import { NIGERIAN_BANKS, resolveBankAccount } from "@/lib/payments";
@@ -33,7 +34,13 @@ export async function GET() {
       return NextResponse.json({ error: "User not found" }, { status: 404 });
     }
 
-    return NextResponse.json({ user });
+    return NextResponse.json({
+      user: {
+        ...user,
+        bankAccountNo: decryptNullable(user.bankAccountNo),
+        bankAccountName: decryptNullable(user.bankAccountName),
+      },
+    });
   } catch (error) {
     logger.error("Get profile error", {
       error: error instanceof Error ? error.message : "unknown",
@@ -94,8 +101,8 @@ export async function PATCH(req: NextRequest) {
         bankUpdate = {
           bankCode: validated.bankCode,
           bankName: bank.name,
-          bankAccountNo: validated.bankAccountNo,
-          bankAccountName: resolved.accountName,
+          bankAccountNo: encryptString(validated.bankAccountNo),
+          bankAccountName: encryptString(resolved.accountName),
         };
       } catch (error) {
         logger.error("Bank account verification failed", {
@@ -131,7 +138,14 @@ export async function PATCH(req: NextRequest) {
       },
     });
 
-    return NextResponse.json({ message: "Profile updated", user });
+    return NextResponse.json({
+      message: "Profile updated",
+      user: {
+        ...user,
+        bankAccountNo: decryptNullable(user.bankAccountNo),
+        bankAccountName: decryptNullable(user.bankAccountName),
+      },
+    });
   } catch (error) {
     if (error instanceof Error && error.name === "ZodError") {
       return NextResponse.json(

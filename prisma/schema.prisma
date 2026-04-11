@@ -96,6 +96,7 @@ model User {
   escrowNotes     EscrowNote[]
   statusChanges   EscrowStatusHistory[]
   notificationPreference NotificationPreference?
+  pushSubscriptions PushSubscription[]
   adminAuditLogs  AdminAuditLog[] @relation("AdminAuditActor")
   adminInvitationsSent AdminInvitation[] @relation("AdminInvitationsSent")
   adminInvitationsAccepted AdminInvitation[] @relation("AdminInvitationsAccepted")
@@ -163,10 +164,27 @@ model NotificationPreference {
   inAppEnabled  Boolean  @default(true)
   emailEnabled  Boolean  @default(true)
   smsEnabled    Boolean  @default(false)
+  pushEnabled   Boolean  @default(false)
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
   @@map("notification_preferences")
+}
+
+model PushSubscription {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  endpoint   String   @unique
+  p256dh     String
+  auth       String
+  userAgent  String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  lastSeenAt DateTime @default(now())
+
+  @@index([userId])
+  @@map("push_subscriptions")
 }
 
 model Account {

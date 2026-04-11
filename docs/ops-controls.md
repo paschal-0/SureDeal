@@ -24,6 +24,14 @@ Use this with [operations-runbook.md](/c:/Users/LENOVO/Documents/SureDeal/docs/o
   - Manual hard override.
   - `1` = force freeze, `0` = force unfreeze.
   - If unset, runtime freeze state is inferred from system control logs.
+- `DATA_ENCRYPTION_KEY`
+  - 32-byte key for app-level AES-256-GCM encryption of sensitive fields at rest
+    (for example BVN and bank account fields).
+  - Required in production.
+
+### Transport security
+- App traffic must terminate on HTTPS only (TLS 1.2+).
+- `Strict-Transport-Security` is emitted in production by [`next.config.ts`](/c:/Users/LENOVO/Documents/SureDeal/next.config.ts) to enforce HTTPS on supported clients.
 
 ### Reconciliation inputs
 - `RECON_PROVIDER_AVAILABLE_BALANCE_KOBO`
@@ -35,6 +43,17 @@ Use this with [operations-runbook.md](/c:/Users/LENOVO/Documents/SureDeal/docs/o
 ### Alerting
 - `OPS_ALERT_WEBHOOK_URL`
   - Receives critical alerts (for example dead-letter and freeze triggers).
+
+### Device push notifications
+- `VAPID_SUBJECT`
+  - Contact subject used for web push (for example `mailto:ops@suredeal.app`).
+- `VAPID_PUBLIC_KEY`
+  - Server public VAPID key used by push sender.
+- `VAPID_PRIVATE_KEY`
+  - Server private VAPID key used by push sender.
+- `NEXT_PUBLIC_VAPID_PUBLIC_KEY`
+  - Same public key exposed to browser clients for subscription registration.
+- Push delivery runs only when all VAPID variables are configured and user has enabled `pushEnabled`.
 
 ## 3. Payout Orchestration States
 - `AWAITING_APPROVAL`: queued, waiting for explicit approval
@@ -117,3 +136,4 @@ Expected result:
 - Silent freeze confusion: `PAYOUTS_FROZEN=1` left set after incident.
 - Replay without root-cause fix: payout returns to dead-letter repeatedly.
 - Reconciliation without provider balance input: no variance/freeze decision can be made.
+- Push configured only on client (`NEXT_PUBLIC_VAPID_PUBLIC_KEY`) but missing server private key (`VAPID_PRIVATE_KEY`), resulting in silent push skip.

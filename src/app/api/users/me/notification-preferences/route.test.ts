@@ -50,6 +50,7 @@ describe("/api/users/me/notification-preferences", () => {
     expect(payload.preferences.inAppEnabled).toBe(true);
     expect(payload.preferences.emailEnabled).toBe(true);
     expect(payload.preferences.smsEnabled).toBe(false);
+    expect(payload.preferences.pushEnabled).toBe(false);
   });
 
   it("PATCH validates request body", async () => {
@@ -64,17 +65,18 @@ describe("/api/users/me/notification-preferences", () => {
       inAppEnabled: true,
       emailEnabled: false,
       smsEnabled: true,
+      pushEnabled: true,
       updatedAt: new Date(),
     } as never);
 
     const response = await PATCH(
-      makePatchRequest({ emailEnabled: false, smsEnabled: true })
+      makePatchRequest({ emailEnabled: false, smsEnabled: true, pushEnabled: true })
     );
     const payload = await response.json();
 
     expect(response.status).toBe(200);
     expect(payload.preferences.emailEnabled).toBe(false);
     expect(payload.preferences.smsEnabled).toBe(true);
+    expect(payload.preferences.pushEnabled).toBe(true);
   });
 });
-
