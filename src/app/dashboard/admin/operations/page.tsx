@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { buildOperationsMetricsSnapshot } from "@/lib/operations-metrics";
 import { hasAdminPermission } from "@/lib/rbac";
 import { buildLaunchReadinessReport } from "@/lib/readiness";
 import { AdminOperationsRunner } from "./runner-client";
@@ -176,10 +177,15 @@ export default async function AdminOperationsPage() {
   let readiness:
     | Awaited<ReturnType<typeof buildLaunchReadinessReport>>
     | null = null;
+  let snapshot: Awaited<ReturnType<typeof buildOperationsMetricsSnapshot>> | null = null;
   try {
-    readiness = await buildLaunchReadinessReport({ lookbackDays: 30 });
+    [readiness, snapshot] = await Promise.all([
+      buildLaunchReadinessReport({ lookbackDays: 30 }),
+      buildOperationsMetricsSnapshot(),
+    ]);
   } catch {
     readiness = null;
+    snapshot = null;
   }
 
   const healthPercent = readiness
@@ -206,6 +212,7 @@ export default async function AdminOperationsPage() {
     : "4.2s/k";
   const statusLabel =
     totals.failed === 0 && healthPercent >= 90 ? "Stable" : totals.failed < 3 ? "Watch" : "Degraded";
+  const qualityLoop = snapshot?.disputeQuality30d || null;
 
   return (
     <div className="relative min-h-screen bg-[#F8FAF3] dark:bg-[#050813] text-[#191C18] dark:text-[#EFF2EB]">
@@ -382,6 +389,48 @@ export default async function AdminOperationsPage() {
             </div>
           </section>
         </div>
+
+        {qualityLoop ? (
+          <section className="mt-8 grid grid-cols-1 gap-4 md:grid-cols-3">
+            <div className="rounded-2xl bg-white dark:bg-[#111A42] p-5">
+              <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#747963] dark:text-[#8B97B5]">
+                Dispute Quality (30d)
+              </p>
+              <p className="mt-1 text-3xl font-bold text-[#006C52]">
+                {qualityLoop.resolvedCount} resolved
+              </p>
+              <p className="mt-1 text-xs text-[#747963] dark:text-[#8B97B5]">
+                Avg resolution: {qualityLoop.avgResolutionHours ?? "N/A"}h
+              </p>
+            </div>
+            <div className="rounded-2xl bg-white dark:bg-[#111A42] p-5">
+              <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#747963] dark:text-[#8B97B5]">
+                Reviewer Consistency
+              </p>
+              <p className="mt-1 text-3xl font-bold text-[#191C18] dark:text-[#EFF2EB]">
+                {qualityLoop.decisionOverrideRate === null
+                  ? "N/A"
+                  : `${(qualityLoop.decisionOverrideRate * 100).toFixed(1)}%`}
+              </p>
+              <p className="mt-1 text-xs text-[#747963] dark:text-[#8B97B5]">
+                Playbook override rate
+              </p>
+            </div>
+            <div className="rounded-2xl bg-white dark:bg-[#111A42] p-5">
+              <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#747963] dark:text-[#8B97B5]">
+                Evidence Discipline
+              </p>
+              <p className="mt-1 text-3xl font-bold text-[#191C18] dark:text-[#EFF2EB]">
+                {qualityLoop.avgEvidenceScore === null
+                  ? "N/A"
+                  : `${qualityLoop.avgEvidenceScore.toFixed(1)}%`}
+              </p>
+              <p className="mt-1 text-xs text-[#747963] dark:text-[#8B97B5]">
+                Average completeness on resolved disputes
+              </p>
+            </div>
+          </section>
+        ) : null}
       </main>
 
       <div className="pointer-events-none fixed right-0 top-0 -z-10 h-1/2 w-1/2 opacity-20">

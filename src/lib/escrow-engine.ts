@@ -6,6 +6,8 @@
  */
 
 import {
+    DisputeEventType,
+    DisputeMessageAuthorRole,
     DisputeReason,
     DisputeStatus,
     EscrowCategory,
@@ -16,6 +18,14 @@ import {
 } from "@prisma/client";
 import { db } from "./db";
 import { decryptNullable } from "./encryption";
+import {
+    buildDisputeSlaSchedule,
+    computeDisputeRiskScore,
+    getDisputeEvidenceChecklist,
+    getDisputePlaybook,
+    isDecisionAlignedToPlaybook,
+    scoreEvidenceCompleteness,
+} from "./dispute-policy";
 import { postEscrowLedgerJournal } from "./ledger";
 import { logger } from "./logger";
 import {
@@ -721,6 +731,34 @@ export async function markDelivered(escrowId: string, sellerId: string) {
     return transitionEscrow(escrowId, EscrowStatus.DELIVERED, sellerId, "Seller marked as delivered");
 }
 
+function jsonRecord(value: Prisma.JsonValue | null | undefined): Record<string, unknown> {
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+        return {};
+    }
+    return value as Record<string, unknown>;
+}
+
+async function appendDisputeEventTx(params: {
+    tx: Prisma.TransactionClient;
+    disputeId: string;
+    actorId?: string;
+    eventType: DisputeEventType;
+    title: string;
+    detail?: string;
+    metadata?: Prisma.InputJsonValue;
+}) {
+    await params.tx.disputeEvent.create({
+        data: {
+            disputeId: params.disputeId,
+            actorId: params.actorId,
+            eventType: params.eventType,
+            title: params.title,
+            detail: params.detail,
+            metadata: params.metadata,
+        },
+    });
+}
+
 export async function openDisputeAtomically(params: {
     escrowId: string;
     openedById: string;
@@ -733,6 +771,7 @@ export async function openDisputeAtomically(params: {
             select: {
                 id: true,
                 title: true,
+                amount: true,
                 status: true,
                 buyerId: true,
                 sellerId: true,
@@ -783,10 +822,46 @@ export async function openDisputeAtomically(params: {
             throw new Error("Escrow state changed during dispute creation. Retry.");
         }
 
+        const openerRole: DisputeMessageAuthorRole =
+            escrow.buyerId === params.openedById ? "BUYER" : "SELLER";
+        const counterpartyId =
+            escrow.buyerId === params.openedById ? escrow.sellerId : escrow.buyerId;
+
+        const [opener, counterparty, openerPriorDisputes, counterpartyPriorDisputes] = await Promise.all([
+            tx.user.findUnique({
+                where: { id: params.openedById },
+                select: { id: true, createdAt: true, kycStatus: true },
+            }),
+            tx.user.findUnique({
+                where: { id: counterpartyId },
+                select: { id: true, kycStatus: true },
+            }),
+            tx.dispute.count({ where: { openedById: params.openedById } }),
+            tx.dispute.count({ where: { openedById: counterpartyId } }),
+        ]);
+
         const openedAt = new Date();
-        const firstResponseDueAt = new Date(openedAt.getTime() + 4 * 60 * 60 * 1000);
-        const evidenceDueAt = new Date(openedAt.getTime() + 48 * 60 * 60 * 1000);
-        const resolutionDueAt = new Date(openedAt.getTime() + 72 * 60 * 60 * 1000);
+        const sla = buildDisputeSlaSchedule(openedAt);
+        const playbook = getDisputePlaybook(params.reason);
+        const checklist = getDisputeEvidenceChecklist(params.reason);
+
+        const openedByAccountAgeDays = opener
+            ? Math.max(
+                  0,
+                  Math.floor(
+                      (openedAt.getTime() - opener.createdAt.getTime()) / (24 * 60 * 60 * 1000)
+                  )
+              )
+            : 0;
+
+        const risk = computeDisputeRiskScore({
+            escrowAmountKobo: escrow.amount,
+            openedByAccountAgeDays,
+            openedByKycVerified: opener?.kycStatus === "VERIFIED",
+            openedByPriorDisputes: openerPriorDisputes,
+            counterpartyPriorDisputes,
+            counterpartyKycVerified: counterparty?.kycStatus === "VERIFIED",
+        });
 
         const dispute = await tx.dispute.create({
             data: {
@@ -794,13 +869,29 @@ export async function openDisputeAtomically(params: {
                 openedById: params.openedById,
                 reason: params.reason,
                 description: params.description,
+                riskScore: risk.score,
+                riskLevel: risk.level,
+                playbookKey: playbook.key,
+                queueTier: risk.queueTier,
+                evidenceChecklist: checklist as unknown as Prisma.InputJsonValue,
+                evidenceScore: 0,
+                firstResponseDueAt: sla.firstResponseDueAt,
+                evidenceDueAt: sla.evidenceDueAt,
+                resolutionDueAt: sla.resolutionDueAt,
+                lastPartyResponseAt: openedAt,
                 metadata: {
-                    queue: "trust_triage",
-                    openedAt: openedAt.toISOString(),
-                    firstResponseDueAt: firstResponseDueAt.toISOString(),
-                    evidenceDueAt: evidenceDueAt.toISOString(),
-                    resolutionDueAt: resolutionDueAt.toISOString(),
+                    queue: risk.queueTier === "SENIOR_REVIEW" ? "senior_queue" : "trust_triage",
+                    openedAt: sla.openedAt.toISOString(),
+                    firstResponseDueAt: sla.firstResponseDueAt.toISOString(),
+                    evidenceDueAt: sla.evidenceDueAt.toISOString(),
+                    resolutionDueAt: sla.resolutionDueAt.toISOString(),
                     playbookVersion: "v1",
+                    playbookKey: playbook.key,
+                    risk: {
+                        score: risk.score,
+                        level: risk.level,
+                        factors: risk.factors,
+                    },
                     auditChecklist: {
                         evidenceCollected: false,
                         partiesNotified: true,
@@ -809,6 +900,34 @@ export async function openDisputeAtomically(params: {
                     },
                 },
             },
+        });
+
+        await tx.disputeMessage.create({
+            data: {
+                disputeId: dispute.id,
+                authorId: params.openedById,
+                authorRole: openerRole,
+                message: params.description,
+                metadata: {
+                    source: "dispute_opening_form",
+                } as Prisma.InputJsonValue,
+            },
+        });
+
+        await appendDisputeEventTx({
+            tx,
+            disputeId: dispute.id,
+            actorId: params.openedById,
+            eventType: "OPENED",
+            title: "Dispute opened",
+            detail: `Dispute opened with reason ${params.reason.replaceAll("_", " ").toLowerCase()}.`,
+            metadata: {
+                reason: params.reason,
+                playbookKey: playbook.key,
+                riskScore: risk.score,
+                riskLevel: risk.level,
+                queueTier: risk.queueTier,
+            } as Prisma.InputJsonValue,
         });
 
         await tx.escrowStatusHistory.create({
@@ -1416,35 +1535,93 @@ export async function updateDisputeStatusByAdmin(params: {
         return dispute;
     }
 
-    const updatedDispute = await db.dispute.update({
-        where: { id: dispute.id },
-        data: {
-            status: params.status,
-            adminNotes: params.notes,
-            metadata:
-                dispute.metadata && typeof dispute.metadata === "object"
-                    ? {
-                          ...(dispute.metadata as Record<string, unknown>),
-                          lastAdminResponseAt: new Date().toISOString(),
-                          lastAdminStatus: params.status,
-                          auditChecklist: {
-                              ...((dispute.metadata as Record<string, unknown>).auditChecklist &&
-                              typeof (dispute.metadata as Record<string, unknown>).auditChecklist ===
-                                  "object"
-                                  ? ((dispute.metadata as Record<string, unknown>)
-                                        .auditChecklist as Record<string, unknown>)
-                                  : {}),
-                              adminAssigned: true,
-                          },
-                      }
-                    : {
-                          lastAdminResponseAt: new Date().toISOString(),
-                          lastAdminStatus: params.status,
-                          auditChecklist: {
-                              adminAssigned: true,
-                          },
-                      },
-        },
+    if (params.status === "ESCALATED" && (!params.notes || params.notes.trim().length < 12)) {
+        throw new Error("Escalation note must be at least 12 characters.");
+    }
+
+    const now = new Date();
+    const previousMetadata = jsonRecord(dispute.metadata);
+    const previousChecklist = jsonRecord(previousMetadata.auditChecklist as Prisma.JsonValue);
+    const reminderState = jsonRecord(previousMetadata.reminders as Prisma.JsonValue);
+
+    const updatedDispute = await db.$transaction(async (tx) => {
+        const updated = await tx.dispute.update({
+            where: { id: dispute.id },
+            data: {
+                status: params.status,
+                adminNotes: params.notes,
+                queueTier: params.status === "ESCALATED" ? "SENIOR_REVIEW" : dispute.queueTier,
+                lastAdminResponseAt: now,
+                evidenceDueAt:
+                    params.status === "EVIDENCE_REQUESTED"
+                        ? new Date(now.getTime() + 48 * 60 * 60 * 1000)
+                        : dispute.evidenceDueAt,
+                resolutionDueAt:
+                    params.status === "ESCALATED"
+                        ? new Date(now.getTime() + 24 * 60 * 60 * 1000)
+                        : dispute.resolutionDueAt,
+                metadata: {
+                    ...previousMetadata,
+                    lastAdminResponseAt: now.toISOString(),
+                    lastAdminStatus: params.status,
+                    escalatedAt:
+                        params.status === "ESCALATED"
+                            ? now.toISOString()
+                            : previousMetadata.escalatedAt,
+                    reminders: {
+                        ...reminderState,
+                        evidenceReminderSent:
+                            params.status === "EVIDENCE_REQUESTED"
+                                ? false
+                                : reminderState.evidenceReminderSent,
+                        resolutionReminderSent:
+                            params.status === "ESCALATED"
+                                ? false
+                                : reminderState.resolutionReminderSent,
+                    },
+                    auditChecklist: {
+                        ...previousChecklist,
+                        adminAssigned: true,
+                    },
+                } as Prisma.InputJsonValue,
+            },
+        });
+
+        await appendDisputeEventTx({
+            tx,
+            disputeId: dispute.id,
+            actorId: params.adminId,
+            eventType: params.status === "ESCALATED" ? "ESCALATED" : "STATUS_CHANGED",
+            title:
+                params.status === "UNDER_REVIEW"
+                    ? "Dispute moved to under review"
+                    : params.status === "EVIDENCE_REQUESTED"
+                      ? "Additional evidence requested"
+                      : "Dispute escalated to senior review",
+            detail: params.notes?.trim() || undefined,
+            metadata: {
+                previousStatus: dispute.status,
+                nextStatus: params.status,
+                queueTier: updated.queueTier,
+            } as Prisma.InputJsonValue,
+        });
+
+        if (params.notes?.trim()) {
+            await tx.disputeMessage.create({
+                data: {
+                    disputeId: dispute.id,
+                    authorId: params.adminId,
+                    authorRole: "ADMIN",
+                    message: params.notes.trim(),
+                    metadata: {
+                        kind: "status_update_note",
+                        status: params.status,
+                    } as Prisma.InputJsonValue,
+                },
+            });
+        }
+
+        return updated;
     });
 
     const statusMessage =
@@ -1523,8 +1700,40 @@ export async function resolveDisputeByAdmin(params: {
         params.decision === "RESOLVED_SELLER"
             ? EscrowStatus.RESOLVED_RELEASE
             : EscrowStatus.RESOLVED_REFUND;
+    const playbook = getDisputePlaybook(dispute.reason);
+    const decisionAligned = isDecisionAlignedToPlaybook({
+        reason: dispute.reason,
+        decision: params.decision,
+    });
+    if (!decisionAligned && (!params.notes || params.notes.trim().length < 40)) {
+        throw new Error(
+            "Decision overrides playbook guidance. Provide at least 40 characters explaining rationale."
+        );
+    }
+    const now = new Date();
 
     const result = await db.$transaction(async (tx) => {
+        const evidenceRows = await tx.evidence.findMany({
+            where: { disputeId: dispute.id },
+            select: { evidenceType: true, fileType: true },
+        });
+        const normalizedEvidenceTypes = evidenceRows.map((row) => {
+            if (row.evidenceType && row.evidenceType.trim().length > 0) {
+                return row.evidenceType.trim().toUpperCase();
+            }
+            return row.fileType.startsWith("image/") ? "SUPPORTING_MEDIA" : "ORDER_PROOF";
+        });
+        const evidenceQuality = scoreEvidenceCompleteness({
+            reason: dispute.reason,
+            uploadedEvidenceTypes: normalizedEvidenceTypes,
+        });
+        const previousMetadata = jsonRecord(dispute.metadata);
+        const previousChecklist = jsonRecord(previousMetadata.auditChecklist as Prisma.JsonValue);
+        const resolutionHours = Math.max(
+            0,
+            Number(((now.getTime() - dispute.createdAt.getTime()) / (60 * 60 * 1000)).toFixed(2))
+        );
+
         const updatedDispute = await tx.dispute.update({
             where: { id: dispute.id },
             data: {
@@ -1535,39 +1744,33 @@ export async function resolveDisputeByAdmin(params: {
                         : "REFUND_TO_BUYER",
                 adminNotes: params.notes,
                 resolvedAt: new Date(),
-                metadata:
-                    dispute.metadata && typeof dispute.metadata === "object"
-                        ? {
-                              ...(dispute.metadata as Record<string, unknown>),
-                              resolvedById: params.adminId,
-                              outcomePlaybook:
-                                  params.decision === "RESOLVED_SELLER"
-                                      ? "RELEASE_TO_SELLER"
-                                      : "REFUND_TO_BUYER",
-                              outcomeCommunicatedAt: new Date().toISOString(),
-                              auditChecklist: {
-                                  ...((dispute.metadata as Record<string, unknown>).auditChecklist &&
-                                  typeof (dispute.metadata as Record<string, unknown>)
-                                      .auditChecklist === "object"
-                                      ? ((dispute.metadata as Record<string, unknown>)
-                                            .auditChecklist as Record<string, unknown>)
-                                      : {}),
-                                  outcomeCommunicated: true,
-                                  evidenceCollected: true,
-                              },
-                          }
-                        : {
-                              resolvedById: params.adminId,
-                              outcomePlaybook:
-                                  params.decision === "RESOLVED_SELLER"
-                                      ? "RELEASE_TO_SELLER"
-                                      : "REFUND_TO_BUYER",
-                              outcomeCommunicatedAt: new Date().toISOString(),
-                              auditChecklist: {
-                                  outcomeCommunicated: true,
-                                  evidenceCollected: true,
-                              },
-                          },
+                lastAdminResponseAt: now,
+                evidenceScore: evidenceQuality.score,
+                metadata: {
+                    ...previousMetadata,
+                    resolvedById: params.adminId,
+                    outcomePlaybook:
+                        params.decision === "RESOLVED_SELLER"
+                            ? "RELEASE_TO_SELLER"
+                            : "REFUND_TO_BUYER",
+                    outcomeCommunicatedAt: now.toISOString(),
+                    decisionMatrix: {
+                        playbookKey: playbook.key,
+                        recommendedDecision: playbook.recommendedDecision,
+                        decisionAligned,
+                        override: !decisionAligned,
+                    },
+                    qualityLoop: {
+                        resolutionHours,
+                        evidenceScore: evidenceQuality.score,
+                        missingRequiredEvidence: evidenceQuality.missingRequired,
+                    },
+                    auditChecklist: {
+                        ...previousChecklist,
+                        outcomeCommunicated: true,
+                        evidenceCollected: evidenceQuality.score >= 100,
+                    },
+                } as Prisma.InputJsonValue,
             },
         });
 
@@ -1597,6 +1800,39 @@ export async function resolveDisputeByAdmin(params: {
                         : "Admin resolved dispute in favor of buyer",
             },
         });
+
+        await appendDisputeEventTx({
+            tx,
+            disputeId: dispute.id,
+            actorId: params.adminId,
+            eventType: "RESOLVED",
+            title:
+                params.decision === "RESOLVED_SELLER"
+                    ? "Resolved in favor of seller"
+                    : "Resolved in favor of buyer",
+            detail: params.notes?.trim() || undefined,
+            metadata: {
+                decision: params.decision,
+                playbookKey: playbook.key,
+                decisionAligned,
+                evidenceScore: evidenceQuality.score,
+            } as Prisma.InputJsonValue,
+        });
+
+        if (params.notes?.trim()) {
+            await tx.disputeMessage.create({
+                data: {
+                    disputeId: dispute.id,
+                    authorId: params.adminId,
+                    authorRole: "ADMIN",
+                    message: params.notes.trim(),
+                    metadata: {
+                        kind: "resolution_note",
+                        decision: params.decision,
+                    } as Prisma.InputJsonValue,
+                },
+            });
+        }
 
         return updatedDispute;
     });

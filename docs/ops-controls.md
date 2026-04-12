@@ -137,3 +137,19 @@ Expected result:
 - Replay without root-cause fix: payout returns to dead-letter repeatedly.
 - Reconciliation without provider balance input: no variance/freeze decision can be made.
 - Push configured only on client (`NEXT_PUBLIC_VAPID_PUBLIC_KEY`) but missing server private key (`VAPID_PRIVATE_KEY`), resulting in silent push skip.
+
+## 9. Dispute Controls (Structured Flow)
+- Structured evidence checklist:
+  - Evidence uploads must provide an `evidenceType` and are scored against dispute playbook requirements.
+  - Dispute-level `evidenceScore` is updated continuously.
+- Immutable case timeline:
+  - `dispute_messages` stores participant/admin chat.
+  - `dispute_events` stores append-only system/admin milestones (`OPENED`, `EVIDENCE_UPLOADED`, `STATUS_CHANGED`, `SLA_BREACH`, `RESOLVED`, etc).
+- SLA automation:
+  - Deadlines are stored on dispute rows (`firstResponseDueAt`, `evidenceDueAt`, `resolutionDueAt`).
+  - Lifecycle runner sends SLA reminders and auto-escalates overdue disputes to `SENIOR_REVIEW`.
+- Risk and playbook controls:
+  - Intake risk scoring writes `riskScore`, `riskLevel`, and `queueTier`.
+  - Resolver checks decision-matrix alignment; playbook overrides require explicit rationale.
+- Quality loop:
+  - Operations metrics now include 30-day dispute quality indicators (resolution speed, override rate, repeat disputer rate, evidence completeness).

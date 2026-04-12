@@ -7,12 +7,16 @@ import { processPayoutOrchestrationQueue } from "./payout-orchestration";
 
 vi.mock("./db", () => ({
   db: {
+    $transaction: vi.fn(),
     escrow: {
       findMany: vi.fn(),
     },
     dispute: {
       findMany: vi.fn(),
       update: vi.fn(),
+    },
+    disputeEvent: {
+      create: vi.fn(),
     },
   },
 }));
@@ -45,6 +49,17 @@ describe("runEscrowLifecycleAutomation", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mockedDb.$transaction.mockImplementation(async (callback: (tx: unknown) => Promise<unknown>) => {
+      const tx = {
+        dispute: {
+          update: mockedDb.dispute.update,
+        },
+        disputeEvent: {
+          create: mockedDb.disputeEvent.create,
+        },
+      };
+      return callback(tx as never);
+    });
     mockedProcessPayoutOrchestrationQueue.mockResolvedValue({
       checked: 0,
       completed: 0,
@@ -59,6 +74,7 @@ describe("runEscrowLifecycleAutomation", () => {
       .mockResolvedValueOnce([{ id: "esc_1", buyerId: "buyer_1" }] as never)
       .mockResolvedValueOnce([] as never);
     mockedDb.dispute.findMany
+      .mockResolvedValueOnce([] as never)
       .mockResolvedValueOnce([] as never)
       .mockResolvedValueOnce([] as never);
 
@@ -89,6 +105,7 @@ describe("runEscrowLifecycleAutomation", () => {
         ] as never
       );
     mockedDb.dispute.findMany
+      .mockResolvedValueOnce([] as never)
       .mockResolvedValueOnce([] as never)
       .mockResolvedValueOnce([] as never);
 
@@ -129,6 +146,7 @@ describe("runEscrowLifecycleAutomation", () => {
       ] as never
     );
     mockedDb.dispute.findMany.mockResolvedValueOnce([] as never);
+    mockedDb.dispute.findMany.mockResolvedValueOnce([] as never);
     mockedDb.dispute.update.mockResolvedValue({ id: "dsp_1" } as never);
 
     const result = await runEscrowLifecycleAutomation({
@@ -144,7 +162,8 @@ describe("runEscrowLifecycleAutomation", () => {
       }),
     });
     expect(mockedNotifyUsers).toHaveBeenCalledTimes(1);
-    expect(result.disputes.checked).toBe(1);
+    expect(result.disputes.checked).toBe(0);
     expect(result.disputes.escalated).toBe(1);
+    expect(result.disputes.remindersSent).toBe(0);
   });
 });

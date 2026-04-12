@@ -14,6 +14,7 @@ import {
   MAX_EVIDENCE_FILE_SIZE_BYTES,
   MAX_EVIDENCE_FILES_PER_DISPUTE,
 } from "@/lib/evidence-config";
+import { DISPUTE_EVIDENCE_TYPE_OPTIONS } from "@/lib/dispute-evidence";
 
 const DISPUTE_REASONS = [
   { value: "NON_DELIVERY", label: "Item not delivered" },
@@ -24,11 +25,21 @@ const DISPUTE_REASONS = [
   { value: "OTHER", label: "Other technical issue" },
 ];
 
+const EVIDENCE_CHECKLIST_BY_REASON: Record<string, string[]> = {
+  NON_DELIVERY: ["Order proof", "Delivery tracking", "Communication log"],
+  NOT_AS_DESCRIBED: ["Listing snapshot", "Delivery proof", "Item condition media"],
+  DAMAGED: ["Delivery proof", "Damage media", "Communication log"],
+  FRAUD: ["Identity proof", "Transaction proof", "Communication log"],
+  CHARGEBACK: ["Provider notice", "Delivery proof", "Acceptance proof"],
+  OTHER: ["Order proof", "Communication log"],
+};
+
 export function DisputeForm({ escrowId }: { escrowId: string }) {
   const router = useRouter();
   const [reason, setReason] = useState("");
   const [description, setDescription] = useState("");
   const [files, setFiles] = useState<File[]>([]);
+  const [evidenceType, setEvidenceType] = useState("ORDER_PROOF");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
@@ -37,6 +48,7 @@ export function DisputeForm({ escrowId }: { escrowId: string }) {
   const canSubmit = reason.length > 0 && validLength && totalTooLarge === 0;
 
   const remainingChars = useMemo(() => Math.max(0, 100 - description.trim().length), [description]);
+  const checklist = EVIDENCE_CHECKLIST_BY_REASON[reason] || [];
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -63,6 +75,7 @@ export function DisputeForm({ escrowId }: { escrowId: string }) {
       for (const file of files) {
         const payload = new FormData();
         payload.append("file", file);
+        payload.append("evidenceType", evidenceType);
 
         const uploadResponse = await fetch(`/api/disputes/${data.dispute.id}/evidence`, {
           method: "POST",
@@ -122,6 +135,18 @@ export function DisputeForm({ escrowId }: { escrowId: string }) {
             </select>
             <ChevronDown className="pointer-events-none absolute right-5 top-1/2 h-5 w-5 -translate-y-1/2 text-[#747963] dark:text-[#8B97B5]" />
           </div>
+          {checklist.length > 0 ? (
+            <div className="rounded-2xl bg-[#F2F4ED] dark:bg-[#0B1227] p-4">
+              <p className="font-label text-[10px] font-bold uppercase tracking-[0.2em] text-[#747963] dark:text-[#8B97B5]">
+                Required Evidence Checklist
+              </p>
+              <ul className="mt-2 space-y-1 text-xs text-[#444935] dark:text-[#9EA8CC]">
+                {checklist.map((item) => (
+                  <li key={item}>- {item}</li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
         </div>
 
         <div className="space-y-4">
@@ -151,6 +176,23 @@ export function DisputeForm({ escrowId }: { escrowId: string }) {
           <label className="font-headline text-3xl font-bold tracking-tight md:text-lg">
             Supporting Evidence
           </label>
+
+          <div className="rounded-[20px] bg-[#EDEFE8] dark:bg-[#111A42] p-4">
+            <label className="mb-2 block font-label text-[10px] font-bold uppercase tracking-[0.2em] text-[#747963] dark:text-[#8B97B5]">
+              Evidence Type
+            </label>
+            <select
+              value={evidenceType}
+              onChange={(event) => setEvidenceType(event.target.value)}
+              className="w-full rounded-[16px] border-none bg-white dark:bg-[#0B1227] px-3 py-2.5 text-sm font-semibold text-[#191C18] dark:text-[#EFF2EB] focus:ring-2 focus:ring-[#C8F542]"
+            >
+              {DISPUTE_EVIDENCE_TYPE_OPTIONS.map((option) => (
+                <option key={option.code} value={option.code}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </div>
 
           <label className="group flex cursor-pointer flex-col items-center justify-center gap-4 rounded-[28px] border-2 border-dashed border-[#C4C9AF] dark:border-[#2A3550] p-10 text-center transition-colors hover:bg-[#F2F4ED] dark:bg-[#0B1227]">
             <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[#C8F542]/30 text-[#4F6600] transition-transform group-hover:scale-110">

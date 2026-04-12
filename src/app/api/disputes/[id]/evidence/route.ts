@@ -3,6 +3,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { DisputeStatus } from "@prisma/client";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { getDisputeEvidenceTypeCodes } from "@/lib/dispute-evidence";
+import {
+  getAllowedEvidenceTypeCodes,
+  scoreEvidenceCompleteness,
+} from "@/lib/dispute-policy";
 import {
   isAllowedEvidenceMimeType,
   MAX_EVIDENCE_FILE_SIZE_BYTES,
@@ -148,6 +153,9 @@ export async function POST(
 
     const formData = await req.formData();
     const file = formData.get("file");
+    const evidenceTypeRaw = formData.get("evidenceType");
+    const evidenceType =
+      typeof evidenceTypeRaw === "string" ? evidenceTypeRaw.trim().toUpperCase() : "";
     const descriptionRaw = formData.get("description");
     const description =
       typeof descriptionRaw === "string" ? descriptionRaw.trim() : undefined;
@@ -184,6 +192,20 @@ export async function POST(
       );
     }
 
+    const allowedEvidenceTypes = Array.from(
+      new Set([...getDisputeEvidenceTypeCodes(), ...getAllowedEvidenceTypeCodes()])
+    );
+    if (!evidenceType || !allowedEvidenceTypes.includes(evidenceType)) {
+      return NextResponse.json(
+        {
+          error: `Evidence type is required. Allowed values: ${allowedEvidenceTypes.join(
+            ", "
+          )}`,
+        },
+        { status: 400 }
+      );
+    }
+
     const buffer = Buffer.from(await file.arrayBuffer());
     const fileHash = crypto.createHash("sha256").update(buffer).digest("hex");
 
@@ -202,11 +224,80 @@ export async function POST(
         fileUrl: uploaded.fileUrl,
         fileHash,
         fileType: file.type,
+        evidenceType,
         fileName: (file.name || "evidence").slice(0, 200),
         description,
       },
       include: {
         uploadedBy: { select: { id: true, name: true, email: true } },
+      },
+    });
+
+    const evidenceRows = await db.evidence.findMany({
+      where: { disputeId: dispute.id },
+      select: { evidenceType: true, fileType: true },
+    });
+
+    const normalizedEvidenceTypes = evidenceRows.map((row) => {
+      if (row.evidenceType && row.evidenceType.trim().length > 0) {
+        return row.evidenceType.trim().toUpperCase();
+      }
+      return row.fileType.startsWith("image/") ? "SUPPORTING_MEDIA" : "ORDER_PROOF";
+    });
+
+    const evidenceQuality = scoreEvidenceCompleteness({
+      reason: dispute.reason,
+      uploadedEvidenceTypes: normalizedEvidenceTypes,
+    });
+
+    const previousMetadata =
+      dispute.metadata &&
+      typeof dispute.metadata === "object" &&
+      !Array.isArray(dispute.metadata)
+        ? (dispute.metadata as Record<string, unknown>)
+        : {};
+    const previousChecklist =
+      previousMetadata.auditChecklist &&
+      typeof previousMetadata.auditChecklist === "object" &&
+      !Array.isArray(previousMetadata.auditChecklist)
+        ? (previousMetadata.auditChecklist as Record<string, unknown>)
+        : {};
+
+    const isAdminActor = hasAdminPermission(session.user.role, "DISPUTE_MANAGE");
+    await db.dispute.update({
+      where: { id: dispute.id },
+      data: {
+        evidenceScore: evidenceQuality.score,
+        lastPartyResponseAt: isAdminActor ? dispute.lastPartyResponseAt : new Date(),
+        lastAdminResponseAt: isAdminActor ? new Date() : dispute.lastAdminResponseAt,
+        metadata: {
+          ...previousMetadata,
+          evidenceProgress: {
+            score: evidenceQuality.score,
+            missingRequired: evidenceQuality.missingRequired,
+            lastUpdatedAt: new Date().toISOString(),
+          },
+          auditChecklist: {
+            ...previousChecklist,
+            evidenceCollected: evidenceQuality.score >= 100,
+          },
+        },
+      },
+    });
+
+    await db.disputeEvent.create({
+      data: {
+        disputeId: dispute.id,
+        actorId: session.user.id,
+        eventType: "EVIDENCE_UPLOADED",
+        title: "Evidence uploaded",
+        detail: `${evidence.fileName} uploaded as ${evidenceType}.`,
+        metadata: {
+          evidenceId: evidence.id,
+          evidenceType,
+          evidenceScore: evidenceQuality.score,
+          missingRequired: evidenceQuality.missingRequired,
+        },
       },
     });
 

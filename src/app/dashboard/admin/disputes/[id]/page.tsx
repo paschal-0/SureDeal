@@ -17,24 +17,11 @@ import {
 } from "lucide-react";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { getDisputePlaybook } from "@/lib/dispute-policy";
 import { hasAdminPermission } from "@/lib/rbac";
 import { formatCurrency } from "@/lib/utils";
 import { AdminDisputeWorkbenchActions } from "./workbench-actions-client";
-
-function getSlaTargetHours(status: DisputeStatus) {
-  switch (status) {
-    case "OPEN":
-      return 16;
-    case "UNDER_REVIEW":
-      return 72;
-    case "EVIDENCE_REQUESTED":
-      return 216;
-    case "ESCALATED":
-      return 21;
-    default:
-      return 24;
-  }
-}
+import { DisputeThreadClient } from "@/app/dashboard/_components/dispute-thread-client";
 
 function formatTimelineStamp(value: Date) {
   const date = new Intl.DateTimeFormat("en-US", {
@@ -52,10 +39,20 @@ function formatTimelineStamp(value: Date) {
   return `${date}, ${time} GMT`;
 }
 
-function getSlaCountdown(createdAt: Date, status: DisputeStatus) {
-  const target = getSlaTargetHours(status);
-  const elapsedMinutes = Math.max(0, Math.floor((Date.now() - createdAt.getTime()) / (60 * 1000)));
-  const remainingMinutes = target * 60 - elapsedMinutes;
+function getSlaCountdown(params: {
+  status: DisputeStatus;
+  createdAt: Date;
+  firstResponseDueAt: Date | null;
+  evidenceDueAt: Date | null;
+  resolutionDueAt: Date | null;
+}) {
+  const dueAt =
+    params.status === "OPEN"
+      ? params.firstResponseDueAt || params.resolutionDueAt || params.createdAt
+      : params.status === "EVIDENCE_REQUESTED"
+        ? params.evidenceDueAt || params.resolutionDueAt || params.createdAt
+        : params.resolutionDueAt || params.createdAt;
+  const remainingMinutes = Math.floor((dueAt.getTime() - Date.now()) / (60 * 1000));
 
   if (remainingMinutes <= 0) {
     const overdueMinutes = Math.abs(remainingMinutes);
@@ -137,6 +134,20 @@ export default async function AdminDisputeDetailWorkbenchPage({
         },
         orderBy: { createdAt: "asc" },
       },
+      messages: {
+        include: {
+          author: { select: { id: true, name: true, email: true } },
+        },
+        orderBy: { createdAt: "asc" },
+        take: 180,
+      },
+      events: {
+        include: {
+          actor: { select: { id: true, name: true, email: true } },
+        },
+        orderBy: { createdAt: "asc" },
+        take: 260,
+      },
     },
   });
 
@@ -164,7 +175,20 @@ export default async function AdminDisputeDetailWorkbenchPage({
     }),
   ]);
 
-  const countdown = getSlaCountdown(dispute.createdAt, dispute.status);
+  const countdown = getSlaCountdown({
+    status: dispute.status,
+    createdAt: dispute.createdAt,
+    firstResponseDueAt: dispute.firstResponseDueAt,
+    evidenceDueAt: dispute.evidenceDueAt,
+    resolutionDueAt: dispute.resolutionDueAt,
+  });
+  const playbook = getDisputePlaybook(dispute.reason);
+  const checklist =
+    dispute.evidenceChecklist &&
+    typeof dispute.evidenceChecklist === "object" &&
+    !Array.isArray(dispute.evidenceChecklist)
+      ? (dispute.evidenceChecklist as { required?: string[] })
+      : null;
   const score = confidenceScore({
     sellerCompletedDeals,
     buyerKycVerified: dispute.escrow.buyer.kycStatus === "VERIFIED",
@@ -326,6 +350,33 @@ export default async function AdminDisputeDetailWorkbenchPage({
             </div>
           </header>
 
+          <div className="mb-8 grid gap-4 md:grid-cols-3">
+            <div className="rounded-2xl bg-white dark:bg-[#111A42] p-4">
+              <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#747963] dark:text-[#8B97B5]">
+                Risk Rating
+              </p>
+              <p className="mt-1 text-2xl font-bold text-[#BA1A1A]">
+                {dispute.riskLevel} ({dispute.riskScore}/100)
+              </p>
+            </div>
+            <div className="rounded-2xl bg-white dark:bg-[#111A42] p-4">
+              <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#747963] dark:text-[#8B97B5]">
+                Playbook
+              </p>
+              <p className="mt-1 text-sm font-semibold">{playbook.title}</p>
+              <p className="mt-1 text-xs text-[#747963] dark:text-[#8B97B5]">{playbook.key}</p>
+            </div>
+            <div className="rounded-2xl bg-white dark:bg-[#111A42] p-4">
+              <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#747963] dark:text-[#8B97B5]">
+                Evidence Score
+              </p>
+              <p className="mt-1 text-2xl font-bold text-[#006C52]">{dispute.evidenceScore}%</p>
+              <p className="mt-1 text-xs text-[#747963] dark:text-[#8B97B5]">
+                Required: {checklist?.required?.join(", ") || "N/A"}
+              </p>
+            </div>
+          </div>
+
           <div className="relative space-y-12">
             <div className="absolute bottom-4 left-[21px] top-4 w-px bg-[#C4C9AF]/35" />
 
@@ -413,6 +464,29 @@ export default async function AdminDisputeDetailWorkbenchPage({
                 </div>
               </div>
             ))}
+          </div>
+
+          <div className="mt-10">
+            <DisputeThreadClient
+              disputeId={dispute.id}
+              currentUserId={session.user.id}
+              canPost={true}
+              messages={dispute.messages.map((item) => ({
+                id: item.id,
+                message: item.message,
+                authorRole: item.authorRole,
+                createdAt: item.createdAt,
+                author: item.author,
+              }))}
+              events={dispute.events.map((item) => ({
+                id: item.id,
+                eventType: item.eventType,
+                title: item.title,
+                detail: item.detail,
+                createdAt: item.createdAt,
+                actor: item.actor,
+              }))}
+            />
           </div>
         </section>
 

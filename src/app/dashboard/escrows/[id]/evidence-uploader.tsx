@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2, Paperclip, Upload } from "lucide-react";
+import { DISPUTE_EVIDENCE_TYPE_OPTIONS } from "@/lib/dispute-evidence";
 import { MAX_EVIDENCE_FILE_SIZE_BYTES } from "@/lib/evidence-config";
 
 interface EvidenceUploaderProps {
@@ -12,6 +13,7 @@ interface EvidenceUploaderProps {
 export function EvidenceUploader({ disputeId }: EvidenceUploaderProps) {
   const router = useRouter();
   const [file, setFile] = useState<File | null>(null);
+  const [evidenceType, setEvidenceType] = useState("ORDER_PROOF");
   const [description, setDescription] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -35,6 +37,7 @@ export function EvidenceUploader({ disputeId }: EvidenceUploaderProps) {
     try {
       const payload = new FormData();
       payload.append("file", file);
+      payload.append("evidenceType", evidenceType);
       if (description.trim()) payload.append("description", description.trim());
 
       const response = await fetch(`/api/disputes/${disputeId}/evidence`, {
@@ -80,6 +83,17 @@ export function EvidenceUploader({ disputeId }: EvidenceUploaderProps) {
         placeholder="Optional evidence note"
         maxLength={500}
       />
+      <select
+        value={evidenceType}
+        onChange={(event) => setEvidenceType(event.target.value)}
+        className="w-full rounded-[16px] border-none bg-[#EDEFE8] dark:bg-[#111A42] px-3 py-2.5 text-xs font-semibold uppercase tracking-[0.08em] text-[#444935] dark:text-[#9EA8CC] focus:ring-2 focus:ring-[#C8F542]"
+      >
+        {DISPUTE_EVIDENCE_TYPE_OPTIONS.map((option) => (
+          <option key={option.code} value={option.code}>
+            {option.label}
+          </option>
+        ))}
+      </select>
       {error ? (
         <div className="rounded-xl border border-[#BA1A1A]/20 bg-[#FFDAD6] p-2 text-xs text-[#93000A]">
           {error}

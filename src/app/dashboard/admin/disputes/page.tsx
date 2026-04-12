@@ -57,25 +57,6 @@ const DISPUTE_REASON_SEARCH_VALUES: DisputeReason[] = [
   "OTHER",
 ];
 
-function getSlaTargetHours(status: DisputeStatus) {
-  switch (status) {
-    case "OPEN":
-      return 16;
-    case "UNDER_REVIEW":
-      return 72;
-    case "EVIDENCE_REQUESTED":
-      return 216;
-    case "ESCALATED":
-      return 21;
-    default:
-      return 24;
-  }
-}
-
-function toDateHoursAgo(nowTs: number, hours: number) {
-  return new Date(nowTs - hours * 60 * 60 * 1000);
-}
-
 function getAgeLabel(createdAt: Date, nowTs: number) {
   const totalHours = Math.max(0, Math.floor((nowTs - createdAt.getTime()) / (60 * 60 * 1000)));
   if (totalHours < 1) return "<1h";
@@ -84,22 +65,53 @@ function getAgeLabel(createdAt: Date, nowTs: number) {
   return `${days}d`;
 }
 
-function getSlaMeta(status: DisputeStatus, createdAt: Date, nowTs: number) {
-  const totalHours = Math.max(0, (nowTs - createdAt.getTime()) / (60 * 60 * 1000));
-  const targetHours = getSlaTargetHours(status);
-  const elapsedPercent = Math.min(100, Math.round((totalHours / targetHours) * 100));
+function getDueAtByStatus(params: {
+  status: DisputeStatus;
+  firstResponseDueAt: Date | null;
+  evidenceDueAt: Date | null;
+  resolutionDueAt: Date | null;
+}) {
+  if (params.status === "OPEN") return params.firstResponseDueAt || params.resolutionDueAt;
+  if (params.status === "EVIDENCE_REQUESTED") return params.evidenceDueAt || params.resolutionDueAt;
+  return params.resolutionDueAt;
+}
 
-  if (elapsedPercent >= 80 || status === "ESCALATED") {
+function getSlaMeta(params: {
+  status: DisputeStatus;
+  firstResponseDueAt: Date | null;
+  evidenceDueAt: Date | null;
+  resolutionDueAt: Date | null;
+  nowTs: number;
+}) {
+  const dueAt = getDueAtByStatus(params);
+  if (!dueAt) {
     return {
-      elapsedPercent,
+      elapsedPercent: 0,
       toneTextClass: "text-[#BA1A1A]",
       toneBarClass: "bg-[#BA1A1A]",
-      toneLabel: `Critical: ${elapsedPercent}% elapsed`,
+      toneLabel: "No SLA due date",
       isCritical: true,
     };
   }
 
-  if (elapsedPercent <= 20 || status === "OPEN") {
+  const totalWindowHours = params.status === "OPEN" ? 4 : params.status === "EVIDENCE_REQUESTED" ? 48 : 72;
+  const remainingHours = (dueAt.getTime() - params.nowTs) / (60 * 60 * 1000);
+  const elapsedPercent = Math.min(
+    100,
+    Math.max(0, Math.round(((totalWindowHours - remainingHours) / totalWindowHours) * 100))
+  );
+
+  if (remainingHours <= 4 || params.status === "ESCALATED") {
+    return {
+      elapsedPercent,
+      toneTextClass: "text-[#BA1A1A]",
+      toneBarClass: "bg-[#BA1A1A]",
+      toneLabel: remainingHours <= 0 ? "Overdue" : `Risk: ${remainingHours.toFixed(1)}h left`,
+      isCritical: true,
+    };
+  }
+
+  if (elapsedPercent <= 20 || params.status === "OPEN") {
     return {
       elapsedPercent,
       toneTextClass: "text-[#566E00]",
@@ -258,11 +270,12 @@ export default async function AdminDisputesPage({
       : {}),
   };
 
+  const dueSoon = new Date(nowTs + 4 * 60 * 60 * 1000);
   const slaRiskClauses: Prisma.DisputeWhereInput[] = [
-    { status: "OPEN", createdAt: { lte: toDateHoursAgo(nowTs, 12) } },
-    { status: "UNDER_REVIEW", createdAt: { lte: toDateHoursAgo(nowTs, 68) } },
-    { status: "EVIDENCE_REQUESTED", createdAt: { lte: toDateHoursAgo(nowTs, 212) } },
-    { status: "ESCALATED", createdAt: { lte: toDateHoursAgo(nowTs, 17) } },
+    { status: "OPEN", firstResponseDueAt: { lte: dueSoon } },
+    { status: "UNDER_REVIEW", resolutionDueAt: { lte: dueSoon } },
+    { status: "EVIDENCE_REQUESTED", evidenceDueAt: { lte: dueSoon } },
+    { status: "ESCALATED", resolutionDueAt: { lte: dueSoon } },
   ];
 
   const [disputes, total, highPriorityCount, slaRiskCount] = await Promise.all([
@@ -278,7 +291,7 @@ export default async function AdminDisputesPage({
           },
         },
       },
-      orderBy: { createdAt: "asc" },
+      orderBy: [{ riskScore: "desc" }, { createdAt: "asc" }],
       skip,
       take: PAGE_SIZE,
     }),
@@ -288,7 +301,7 @@ export default async function AdminDisputesPage({
         AND: [
           where,
           {
-            OR: [{ status: "ESCALATED" }, ...slaRiskClauses],
+            OR: [{ status: "ESCALATED" }, ...slaRiskClauses, { riskLevel: { in: ["HIGH", "CRITICAL"] } }],
           },
         ],
       },
@@ -521,6 +534,9 @@ export default async function AdminDisputesPage({
                   <th className="px-6 py-5 text-center text-[10px] font-bold uppercase tracking-[0.2em] text-[#444935] dark:text-[#9EA8CC]">
                     Age
                   </th>
+                  <th className="px-6 py-5 text-center text-[10px] font-bold uppercase tracking-[0.2em] text-[#444935] dark:text-[#9EA8CC]">
+                    Risk
+                  </th>
                   <th className="px-6 py-5 text-[10px] font-bold uppercase tracking-[0.2em] text-[#444935] dark:text-[#9EA8CC]">
                     SLA Progress
                   </th>
@@ -532,7 +548,7 @@ export default async function AdminDisputesPage({
               <tbody className="divide-y divide-[#E1E3DD]">
                 {disputes.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="px-6 py-8">
+                    <td colSpan={8} className="px-6 py-8">
                       <EmptyStateCard
                         variant="no-results"
                         title="No disputes found"
@@ -546,7 +562,13 @@ export default async function AdminDisputesPage({
                   disputes.map((dispute) => {
                     const statusMeta = getStatusMeta(dispute.status);
                     const ageLabel = getAgeLabel(dispute.createdAt, nowTs);
-                    const slaMeta = getSlaMeta(dispute.status, dispute.createdAt, nowTs);
+                    const slaMeta = getSlaMeta({
+                      status: dispute.status,
+                      firstResponseDueAt: dispute.firstResponseDueAt,
+                      evidenceDueAt: dispute.evidenceDueAt,
+                      resolutionDueAt: dispute.resolutionDueAt,
+                      nowTs,
+                    });
                     const ownerLabel = dispute.assignedAdmin
                       ? dispute.assignedAdmin.name || dispute.assignedAdmin.email
                       : "Unassigned";
@@ -603,6 +625,25 @@ export default async function AdminDisputesPage({
 
                         <td className="px-6 py-6 text-center">
                           <span className="font-ledger text-sm">{ageLabel}</span>
+                        </td>
+
+                        <td className="px-6 py-6 text-center">
+                          <span
+                            className={`rounded-full px-2 py-1 text-[10px] font-bold uppercase tracking-widest ${
+                              dispute.riskLevel === "CRITICAL"
+                                ? "bg-[#FFDAD6] text-[#BA1A1A]"
+                                : dispute.riskLevel === "HIGH"
+                                  ? "bg-[#FFE0B2] text-[#9A4D00]"
+                                  : dispute.riskLevel === "MEDIUM"
+                                    ? "bg-[#E7E9E2] dark:bg-[#171F3D] text-[#444935] dark:text-[#9EA8CC]"
+                                    : "bg-[#85FB9A] text-[#007431]"
+                            }`}
+                          >
+                            {dispute.riskLevel}
+                          </span>
+                          <div className="mt-1 text-[10px] text-[#747963] dark:text-[#8B97B5]">
+                            {dispute.riskScore}/100
+                          </div>
                         </td>
 
                         <td className="px-6 py-6">

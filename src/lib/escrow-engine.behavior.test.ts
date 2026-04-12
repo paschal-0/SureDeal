@@ -74,15 +74,36 @@ describe("escrow-engine transactional behavior", () => {
         findUnique: vi.fn().mockResolvedValue({
           id: "esc_1",
           title: "Laptop sale",
+          amount: BigInt(150000),
           status: EscrowStatus.FUNDED,
           buyerId: "buyer_1",
           sellerId: "seller_1",
         }),
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
+      user: {
+        findUnique: vi
+          .fn()
+          .mockResolvedValueOnce({
+            id: "buyer_1",
+            createdAt: new Date("2025-01-01T00:00:00.000Z"),
+            kycStatus: "VERIFIED",
+          })
+          .mockResolvedValueOnce({
+            id: "seller_1",
+            kycStatus: "VERIFIED",
+          }),
+      },
       dispute: {
         findFirst: vi.fn().mockResolvedValue(null),
+        count: vi.fn().mockResolvedValue(0),
         create: vi.fn().mockResolvedValue({ id: "dsp_1" }),
+      },
+      disputeMessage: {
+        create: vi.fn().mockResolvedValue({ id: "msg_1" }),
+      },
+      disputeEvent: {
+        create: vi.fn().mockResolvedValue({ id: "evt_1" }),
       },
       escrowStatusHistory: {
         create: vi.fn().mockResolvedValue({ id: "hist_1" }),

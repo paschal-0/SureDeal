@@ -112,6 +112,10 @@ export function AdminDisputeWorkbenchActions({
 
   const setStatus = async (status: "EVIDENCE_REQUESTED" | "ESCALATED") => {
     const key = status === "EVIDENCE_REQUESTED" ? "evidence" : "escalate";
+    if (status === "ESCALATED" && actionNotes.trim().length < 12) {
+      setError("Provide at least 12 characters before escalating.");
+      return;
+    }
     setLoading(key);
     setError("");
     setOutcome(null);

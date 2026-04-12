@@ -69,7 +69,7 @@ describe("POST /api/admin/lifecycle/run", () => {
     mockedRunEscrowLifecycleAutomation.mockResolvedValue({
       expired: { checked: 2, transitioned: 2 },
       autoReleased: { checked: 1, transitionedToCompleted: 1, payoutInitiated: 1 },
-      disputes: { checked: 0, escalated: 0, evidenceDeadlineBreaches: 0 },
+      disputes: { checked: 0, escalated: 0, evidenceDeadlineBreaches: 0, remindersSent: 0 },
       payoutQueue: { checked: 0, completed: 0, retried: 0, deadLettered: 0 },
       errors: [],
     });
@@ -91,7 +91,7 @@ describe("POST /api/admin/lifecycle/run", () => {
     mockedRunEscrowLifecycleAutomation.mockResolvedValue({
       expired: { checked: 0, transitioned: 0 },
       autoReleased: { checked: 0, transitionedToCompleted: 0, payoutInitiated: 0 },
-      disputes: { checked: 0, escalated: 0, evidenceDeadlineBreaches: 0 },
+      disputes: { checked: 0, escalated: 0, evidenceDeadlineBreaches: 0, remindersSent: 0 },
       payoutQueue: { checked: 0, completed: 0, retried: 0, deadLettered: 0 },
       errors: [],
     } as never);
@@ -113,7 +113,7 @@ describe("POST /api/admin/lifecycle/run", () => {
     mockedRunEscrowLifecycleAutomation.mockResolvedValue({
       expired: { checked: 0, transitioned: 0 },
       autoReleased: { checked: 0, transitionedToCompleted: 0, payoutInitiated: 0 },
-      disputes: { checked: 0, escalated: 0, evidenceDeadlineBreaches: 0 },
+      disputes: { checked: 0, escalated: 0, evidenceDeadlineBreaches: 0, remindersSent: 0 },
       payoutQueue: { checked: 0, completed: 0, retried: 0, deadLettered: 0 },
       errors: [],
     });

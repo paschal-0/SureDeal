@@ -13,9 +13,14 @@ vi.mock("@/lib/db", () => ({
   db: {
     dispute: {
       findUnique: vi.fn(),
+      update: vi.fn(),
     },
     evidence: {
       count: vi.fn(),
+      create: vi.fn(),
+      findMany: vi.fn(),
+    },
+    disputeEvent: {
       create: vi.fn(),
     },
   },
@@ -77,6 +82,10 @@ describe("dispute evidence route", () => {
     mockedDb.dispute.findUnique.mockResolvedValue({
       id: "dsp_1",
       status: "OPEN",
+      reason: "NON_DELIVERY",
+      metadata: null,
+      lastPartyResponseAt: null,
+      lastAdminResponseAt: null,
       escrow: { buyerId: "buyer_1", sellerId: "seller_1" },
     } as never);
     mockedDb.evidence.count.mockResolvedValue(0 as never);
@@ -90,11 +99,18 @@ describe("dispute evidence route", () => {
       fileUrl: "local://dsp_1/file.txt",
       fileName: "proof.txt",
       fileType: "text/plain",
+      evidenceType: "ORDER_PROOF",
       uploadedBy: { id: "buyer_1", name: "Buyer", email: "buyer@example.com" },
     } as never);
+    mockedDb.evidence.findMany.mockResolvedValue([
+      { evidenceType: "ORDER_PROOF", fileType: "text/plain" },
+    ] as never);
+    mockedDb.dispute.update.mockResolvedValue({ id: "dsp_1" } as never);
+    mockedDb.disputeEvent.create.mockResolvedValue({ id: "evt_1" } as never);
 
     const formData = new FormData();
     formData.append("file", new File(["proof"], "proof.txt", { type: "text/plain" }));
+    formData.append("evidenceType", "ORDER_PROOF");
 
     const response = await POST(makePostRequest(formData), {
       params: Promise.resolve({ id: "dsp_1" }),
@@ -121,6 +137,7 @@ describe("dispute evidence route", () => {
           id: "ev_1",
           fileName: "proof.pdf",
           fileType: "application/pdf",
+          evidenceType: "ORDER_PROOF",
         },
       ],
     } as never);

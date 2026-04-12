@@ -91,6 +91,8 @@ model User {
   disputesOpened  Dispute[] @relation("DisputeOpener")
   assignedDisputes Dispute[] @relation("DisputeAssignee")
   evidenceUploaded Evidence[]
+  disputeMessages DisputeMessage[]
+  disputeEvents   DisputeEvent[]
   notifications   Notification[]
   transactions    Transaction[]
   escrowNotes     EscrowNote[]
@@ -426,6 +428,30 @@ enum DisputeStatus {
   CLOSED
 }
 
+enum DisputeRiskLevel {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum DisputeMessageAuthorRole {
+  BUYER
+  SELLER
+  ADMIN
+  SYSTEM
+}
+
+enum DisputeEventType {
+  OPENED
+  STATUS_CHANGED
+  EVIDENCE_UPLOADED
+  MESSAGE_POSTED
+  ESCALATED
+  RESOLVED
+  SLA_BREACH
+}
+
 model Dispute {
   id            String        @id @default(cuid())
   escrowId      String
@@ -438,6 +464,17 @@ model Dispute {
   reason        DisputeReason
   description   String        @db.Text
   status        DisputeStatus @default(OPEN)
+  riskScore     Int           @default(0)
+  riskLevel     DisputeRiskLevel @default(MEDIUM)
+  playbookKey   String?
+  queueTier     String        @default("STANDARD")
+  evidenceChecklist Json?
+  evidenceScore Int           @default(0)
+  firstResponseDueAt DateTime?
+  evidenceDueAt DateTime?
+  resolutionDueAt DateTime?
+  lastPartyResponseAt DateTime?
+  lastAdminResponseAt DateTime?
   adminDecision String?
   adminNotes    String?       @db.Text
   resolvedAt    DateTime?
@@ -447,9 +484,13 @@ model Dispute {
 
   // Relations
   evidence      Evidence[]
+  messages      DisputeMessage[]
+  events        DisputeEvent[]
 
   @@index([escrowId])
   @@index([assignedAdminId])
+  @@index([status, resolutionDueAt])
+  @@index([riskLevel, status])
   @@map("disputes")
 }
 
@@ -462,12 +503,46 @@ model Evidence {
   fileUrl     String
   fileHash    String?
   fileType    String
+  evidenceType String?
   fileName    String
   description String?
   createdAt   DateTime @default(now())
 
   @@index([disputeId])
   @@map("evidence")
+}
+
+model DisputeMessage {
+  id          String                  @id @default(cuid())
+  disputeId   String
+  dispute     Dispute                 @relation(fields: [disputeId], references: [id], onDelete: Cascade)
+  authorId    String
+  author      User                    @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  authorRole  DisputeMessageAuthorRole
+  message     String                  @db.Text
+  metadata    Json?
+  createdAt   DateTime                @default(now())
+
+  @@index([disputeId, createdAt])
+  @@index([authorId, createdAt])
+  @@map("dispute_messages")
+}
+
+model DisputeEvent {
+  id         String           @id @default(cuid())
+  disputeId  String
+  dispute    Dispute          @relation(fields: [disputeId], references: [id], onDelete: Cascade)
+  actorId    String?
+  actor      User?            @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  eventType  DisputeEventType
+  title      String
+  detail     String?          @db.Text
+  metadata   Json?
+  createdAt  DateTime         @default(now())
+
+  @@index([disputeId, createdAt])
+  @@index([eventType, createdAt])
+  @@map("dispute_events")
 }
 
 // ============================================================

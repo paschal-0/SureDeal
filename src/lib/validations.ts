@@ -156,6 +156,15 @@ export const adminAssignDisputeSchema = z.object({
     assigneeId: z.string().min(1).max(191).nullable(),
 });
 
+export const createDisputeMessageSchema = z.object({
+    disputeId: z.string().min(1),
+    message: z
+        .string()
+        .trim()
+        .min(2, "Message must be at least 2 characters")
+        .max(2000, "Message must not exceed 2000 characters"),
+});
+
 export const adminUpdateKycSchema = z.object({
     userId: z.string().min(1),
     kycStatus: z.enum(["NONE", "PENDING", "VERIFIED", "REJECTED"]),
