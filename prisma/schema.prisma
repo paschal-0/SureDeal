@@ -6,8 +6,8 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
   directUrl = env("DIRECT_URL")
 }
 
@@ -62,49 +62,50 @@ enum EscrowInitiatorRole {
 }
 
 model User {
-  id             String    @id @default(cuid())
-  email          String    @unique
-  phone          String?   @unique
-  name           String?
-  password       String?
-  image          String?
-  role           UserRole  @default(BUYER)
-  kycStatus      KycStatus @default(NONE)
-  accountState   AccountState @default(ACTIVE)
-  securityReviewStatus SecurityReviewStatus @default(PENDING)
+  id                        String               @id @default(cuid())
+  email                     String               @unique
+  phone                     String?              @unique
+  name                      String?
+  password                  String?
+  image                     String?
+  role                      UserRole             @default(BUYER)
+  kycStatus                 KycStatus            @default(NONE)
+  accountState              AccountState         @default(ACTIVE)
+  securityReviewStatus      SecurityReviewStatus @default(PENDING)
   securityReviewCompletedAt DateTime?
-  lastLoginAt    DateTime?
-  bvn            String?
-  bankName       String?
-  bankAccountNo  String?
-  bankAccountName String?
-  bankCode       String?
-  emailVerified  DateTime?
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  lastLoginAt               DateTime?
+  bvn                       String?
+  bankName                  String?
+  bankAccountNo             String?
+  bankAccountName           String?
+  bankCode                  String?
+  emailVerified             DateTime?
+  createdAt                 DateTime             @default(now())
+  updatedAt                 DateTime             @updatedAt
 
   // Relations
-  accounts       Account[]
-  sessions       Session[]
-  escrowsAsBuyer  Escrow[] @relation("BuyerEscrows")
-  escrowsAsSeller Escrow[] @relation("SellerEscrows")
-  disputesOpened  Dispute[] @relation("DisputeOpener")
-  assignedDisputes Dispute[] @relation("DisputeAssignee")
-  evidenceUploaded Evidence[]
-  disputeMessages DisputeMessage[]
-  disputeEvents   DisputeEvent[]
-  notifications   Notification[]
-  transactions    Transaction[]
-  escrowNotes     EscrowNote[]
-  statusChanges   EscrowStatusHistory[]
-  notificationPreference NotificationPreference?
-  pushSubscriptions PushSubscription[]
-  adminAuditLogs  AdminAuditLog[] @relation("AdminAuditActor")
-  adminInvitationsSent AdminInvitation[] @relation("AdminInvitationsSent")
-  adminInvitationsAccepted AdminInvitation[] @relation("AdminInvitationsAccepted")
-  adminInvitationsRevoked AdminInvitation[] @relation("AdminInvitationsRevoked")
-  escrowInvitesInitiated EscrowInvite[] @relation("EscrowInvitesInitiated")
-  escrowInvitesClaimed EscrowInvite[] @relation("EscrowInvitesClaimed")
+  accounts                 Account[]
+  sessions                 Session[]
+  escrowsAsBuyer           Escrow[]                @relation("BuyerEscrows")
+  escrowsAsSeller          Escrow[]                @relation("SellerEscrows")
+  disputesOpened           Dispute[]               @relation("DisputeOpener")
+  assignedDisputes         Dispute[]               @relation("DisputeAssignee")
+  evidenceUploaded         Evidence[]
+  escrowEvidenceUploaded   EscrowEvidence[]
+  disputeMessages          DisputeMessage[]
+  disputeEvents            DisputeEvent[]
+  notifications            Notification[]
+  transactions             Transaction[]
+  escrowNotes              EscrowNote[]
+  statusChanges            EscrowStatusHistory[]
+  notificationPreference   NotificationPreference?
+  pushSubscriptions        PushSubscription[]
+  adminAuditLogs           AdminAuditLog[]         @relation("AdminAuditActor")
+  adminInvitationsSent     AdminInvitation[]       @relation("AdminInvitationsSent")
+  adminInvitationsAccepted AdminInvitation[]       @relation("AdminInvitationsAccepted")
+  adminInvitationsRevoked  AdminInvitation[]       @relation("AdminInvitationsRevoked")
+  escrowInvitesInitiated   EscrowInvite[]          @relation("EscrowInvitesInitiated")
+  escrowInvitesClaimed     EscrowInvite[]          @relation("EscrowInvitesClaimed")
 
   @@map("users")
 }
@@ -128,29 +129,29 @@ model AdminAuditLog {
 }
 
 model AdminInvitation {
-  id            String                @id @default(cuid())
-  inviteeEmail  String
-  targetRole    UserRole
-  tokenHash     String                @unique
-  status        AdminInvitationStatus @default(PENDING)
-  expiresAt     DateTime?
-  message       String?               @db.Text
+  id           String                @id @default(cuid())
+  inviteeEmail String
+  targetRole   UserRole
+  tokenHash    String                @unique
+  status       AdminInvitationStatus @default(PENDING)
+  expiresAt    DateTime?
+  message      String?               @db.Text
 
-  invitedById   String
-  invitedBy     User                  @relation("AdminInvitationsSent", fields: [invitedById], references: [id], onDelete: Restrict)
+  invitedById String
+  invitedBy   User   @relation("AdminInvitationsSent", fields: [invitedById], references: [id], onDelete: Restrict)
 
-  acceptedById  String?
-  acceptedBy    User?                 @relation("AdminInvitationsAccepted", fields: [acceptedById], references: [id], onDelete: SetNull)
-  acceptedAt    DateTime?
+  acceptedById String?
+  acceptedBy   User?     @relation("AdminInvitationsAccepted", fields: [acceptedById], references: [id], onDelete: SetNull)
+  acceptedAt   DateTime?
 
-  revokedById   String?
-  revokedBy     User?                 @relation("AdminInvitationsRevoked", fields: [revokedById], references: [id], onDelete: SetNull)
-  revokedAt     DateTime?
+  revokedById String?
+  revokedBy   User?     @relation("AdminInvitationsRevoked", fields: [revokedById], references: [id], onDelete: SetNull)
+  revokedAt   DateTime?
 
-  lastSentAt    DateTime              @default(now())
-  sendCount     Int                   @default(1)
-  createdAt     DateTime              @default(now())
-  updatedAt     DateTime              @updatedAt
+  lastSentAt DateTime @default(now())
+  sendCount  Int      @default(1)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
 
   @@index([inviteeEmail])
   @@index([status, createdAt])
@@ -160,15 +161,15 @@ model AdminInvitation {
 }
 
 model NotificationPreference {
-  id            String   @id @default(cuid())
-  userId        String   @unique
-  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  inAppEnabled  Boolean  @default(true)
-  emailEnabled  Boolean  @default(true)
-  smsEnabled    Boolean  @default(false)
-  pushEnabled   Boolean  @default(false)
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  id           String   @id @default(cuid())
+  userId       String   @unique
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  inAppEnabled Boolean  @default(true)
+  emailEnabled Boolean  @default(true)
+  smsEnabled   Boolean  @default(false)
+  pushEnabled  Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 
   @@map("notification_preferences")
 }
@@ -257,43 +258,44 @@ enum EscrowCategory {
 }
 
 model Escrow {
-  id              String         @id @default(cuid())
-  title           String
-  description     String?        @db.Text
-  amount          BigInt         // stored in kobo (smallest currency unit)
-  currency        String         @default("NGN")
-  fee             BigInt         @default(0)
-  status          EscrowStatus   @default(CREATED)
-  category        EscrowCategory @default(PRODUCT)
+  id          String         @id @default(cuid())
+  title       String
+  description String?        @db.Text
+  amount      BigInt // stored in kobo (smallest currency unit)
+  currency    String         @default("NGN")
+  fee         BigInt         @default(0)
+  status      EscrowStatus   @default(CREATED)
+  category    EscrowCategory @default(PRODUCT)
 
-  buyerId         String
-  sellerId        String
-  buyer           User           @relation("BuyerEscrows", fields: [buyerId], references: [id])
-  seller          User           @relation("SellerEscrows", fields: [sellerId], references: [id])
+  buyerId  String
+  sellerId String
+  buyer    User   @relation("BuyerEscrows", fields: [buyerId], references: [id])
+  seller   User   @relation("SellerEscrows", fields: [sellerId], references: [id])
 
-  paymentReference String?       @unique
+  paymentReference String? @unique
   paymentUrl       String?
   paymentMethod    String?
-  
+
   deliveryDeadline DateTime?
-  inspectionPeriod Int            @default(3) // days buyer has to confirm after delivery
-  autoRelease      Boolean        @default(true) // auto-release after inspection period
+  inspectionPeriod Int       @default(3) // days buyer has to confirm after delivery
+  autoRelease      Boolean   @default(true) // auto-release after inspection period
 
-  expiresAt       DateTime?
-  fundedAt        DateTime?
-  deliveredAt     DateTime?
-  completedAt     DateTime?
-  settledAt       DateTime?
+  expiresAt   DateTime?
+  fundedAt    DateTime?
+  deliveredAt DateTime?
+  completedAt DateTime?
+  settledAt   DateTime?
 
-  metadata        Json?
-  createdAt       DateTime       @default(now())
-  updatedAt       DateTime       @updatedAt
+  metadata  Json?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   // Relations
-  statusHistory   EscrowStatusHistory[]
-  transactions    Transaction[]
-  disputes        Dispute[]
-  notes           EscrowNote[]
+  statusHistory EscrowStatusHistory[]
+  transactions  Transaction[]
+  disputes      Dispute[]
+  stageEvidence EscrowEvidence[]
+  notes         EscrowNote[]
 
   @@index([buyerId])
   @@index([sellerId])
@@ -302,27 +304,27 @@ model Escrow {
 }
 
 model EscrowInvite {
-  id                String             @id @default(cuid())
+  id                String              @id @default(cuid())
   initiatorId       String
-  initiator         User               @relation("EscrowInvitesInitiated", fields: [initiatorId], references: [id], onDelete: Cascade)
+  initiator         User                @relation("EscrowInvitesInitiated", fields: [initiatorId], references: [id], onDelete: Cascade)
   initiatorRole     EscrowInitiatorRole
   counterpartyEmail String
   title             String
-  description       String?            @db.Text
+  description       String?             @db.Text
   amount            BigInt
-  currency          String             @default("NGN")
-  category          EscrowCategory     @default(PRODUCT)
-  inspectionPeriod  Int                @default(3)
+  currency          String              @default("NGN")
+  category          EscrowCategory      @default(PRODUCT)
+  inspectionPeriod  Int                 @default(3)
   deliveryDeadline  DateTime?
-  status            EscrowInviteStatus @default(PENDING)
+  status            EscrowInviteStatus  @default(PENDING)
   expiresAt         DateTime?
-  lastSentAt        DateTime           @default(now())
-  sendCount         Int                @default(1)
+  lastSentAt        DateTime            @default(now())
+  sendCount         Int                 @default(1)
   claimedById       String?
-  claimedBy         User?              @relation("EscrowInvitesClaimed", fields: [claimedById], references: [id], onDelete: SetNull)
+  claimedBy         User?               @relation("EscrowInvitesClaimed", fields: [claimedById], references: [id], onDelete: SetNull)
   claimedAt         DateTime?
-  createdAt         DateTime           @default(now())
-  updatedAt         DateTime           @updatedAt
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
 
   @@index([counterpartyEmail, status])
   @@index([initiatorId, status, createdAt])
@@ -382,22 +384,22 @@ enum TransactionStatus {
 }
 
 model Transaction {
-  id              String            @id @default(cuid())
-  escrowId        String?
-  escrow          Escrow?           @relation(fields: [escrowId], references: [id])
-  userId          String
-  user            User              @relation(fields: [userId], references: [id])
-  type            TransactionType
-  status          TransactionStatus @default(PENDING)
-  amount          BigInt
-  currency        String            @default("NGN")
-  reference       String            @unique
-  externalRef     String?           // payment provider reference
-  description     String?
-  metadata        Json?
-  reversalOf      String?           // reference to reversed transaction
-  createdAt       DateTime          @default(now())
-  updatedAt       DateTime          @updatedAt
+  id          String            @id @default(cuid())
+  escrowId    String?
+  escrow      Escrow?           @relation(fields: [escrowId], references: [id])
+  userId      String
+  user        User              @relation(fields: [userId], references: [id])
+  type        TransactionType
+  status      TransactionStatus @default(PENDING)
+  amount      BigInt
+  currency    String            @default("NGN")
+  reference   String            @unique
+  externalRef String? // payment provider reference
+  description String?
+  metadata    Json?
+  reversalOf  String? // reference to reversed transaction
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
 
   @@index([escrowId])
   @@index([userId])
@@ -452,38 +454,59 @@ enum DisputeEventType {
   SLA_BREACH
 }
 
+enum EvidenceCaptureStage {
+  PRE_SHIPMENT
+  HANDOFF
+  DELIVERY
+  DISPUTE
+}
+
+enum VisionAnalysisStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum VisionDamageSeverity {
+  LOW
+  MODERATE
+  SEVERE
+}
+
 model Dispute {
-  id            String        @id @default(cuid())
-  escrowId      String
-  escrow        Escrow        @relation(fields: [escrowId], references: [id])
-  openedById    String
-  openedBy      User          @relation("DisputeOpener", fields: [openedById], references: [id])
-  assignedAdminId String?
-  assignedAdmin User?         @relation("DisputeAssignee", fields: [assignedAdminId], references: [id], onDelete: SetNull)
-  assignedAt    DateTime?
-  reason        DisputeReason
-  description   String        @db.Text
-  status        DisputeStatus @default(OPEN)
-  riskScore     Int           @default(0)
-  riskLevel     DisputeRiskLevel @default(MEDIUM)
-  playbookKey   String?
-  queueTier     String        @default("STANDARD")
-  evidenceChecklist Json?
-  evidenceScore Int           @default(0)
-  firstResponseDueAt DateTime?
-  evidenceDueAt DateTime?
-  resolutionDueAt DateTime?
+  id                  String           @id @default(cuid())
+  escrowId            String
+  escrow              Escrow           @relation(fields: [escrowId], references: [id])
+  openedById          String
+  openedBy            User             @relation("DisputeOpener", fields: [openedById], references: [id])
+  assignedAdminId     String?
+  assignedAdmin       User?            @relation("DisputeAssignee", fields: [assignedAdminId], references: [id], onDelete: SetNull)
+  assignedAt          DateTime?
+  reason              DisputeReason
+  description         String           @db.Text
+  status              DisputeStatus    @default(OPEN)
+  riskScore           Int              @default(0)
+  riskLevel           DisputeRiskLevel @default(MEDIUM)
+  playbookKey         String?
+  queueTier           String           @default("STANDARD")
+  evidenceChecklist   Json?
+  evidenceScore       Int              @default(0)
+  firstResponseDueAt  DateTime?
+  evidenceDueAt       DateTime?
+  resolutionDueAt     DateTime?
   lastPartyResponseAt DateTime?
   lastAdminResponseAt DateTime?
-  adminDecision String?
-  adminNotes    String?       @db.Text
-  resolvedAt    DateTime?
-  metadata      Json?
-  createdAt     DateTime      @default(now())
-  updatedAt     DateTime      @updatedAt
+  adminDecision       String?
+  adminNotes          String?          @db.Text
+  resolvedAt          DateTime?
+  metadata            Json?
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
 
   // Relations
   evidence      Evidence[]
+  visionSummary DisputeVisionSummary?
   messages      DisputeMessage[]
   events        DisputeEvent[]
 
@@ -495,33 +518,104 @@ model Dispute {
 }
 
 model Evidence {
-  id          String   @id @default(cuid())
-  disputeId   String
-  dispute     Dispute  @relation(fields: [disputeId], references: [id])
-  uploadedById String
-  uploadedBy  User     @relation(fields: [uploadedById], references: [id])
-  fileUrl     String
-  fileHash    String?
-  fileType    String
-  evidenceType String?
-  fileName    String
-  description String?
-  createdAt   DateTime @default(now())
+  id             String                  @id @default(cuid())
+  disputeId      String
+  dispute        Dispute                 @relation(fields: [disputeId], references: [id])
+  uploadedById   String
+  uploadedBy     User                    @relation(fields: [uploadedById], references: [id])
+  fileUrl        String
+  fileHash       String?
+  fileType       String
+  evidenceType   String?
+  captureStage   EvidenceCaptureStage    @default(DISPUTE)
+  capturedAt     DateTime?
+  captureContext Json?
+  fileName       String
+  description    String?
+  visionAnalysis EvidenceVisionAnalysis?
+  createdAt      DateTime                @default(now())
 
   @@index([disputeId])
   @@map("evidence")
 }
 
+model EscrowEvidence {
+  id             String               @id @default(cuid())
+  escrowId       String
+  escrow         Escrow               @relation(fields: [escrowId], references: [id], onDelete: Cascade)
+  uploadedById   String
+  uploadedBy     User                 @relation(fields: [uploadedById], references: [id], onDelete: Cascade)
+  fileUrl        String
+  fileHash       String?
+  fileType       String
+  evidenceType   String?
+  captureStage   EvidenceCaptureStage @default(PRE_SHIPMENT)
+  capturedAt     DateTime?
+  captureContext Json?
+  fileName       String
+  description    String?
+  createdAt      DateTime             @default(now())
+
+  @@index([escrowId, captureStage, createdAt])
+  @@index([uploadedById, createdAt])
+  @@map("escrow_evidence")
+}
+
+model EvidenceVisionAnalysis {
+  id                    String                @id @default(cuid())
+  evidenceId            String                @unique
+  evidence              Evidence              @relation(fields: [evidenceId], references: [id], onDelete: Cascade)
+  status                VisionAnalysisStatus  @default(PENDING)
+  confidence            Int                   @default(0)
+  parcelMatchScore      Int?
+  damageScore           Int?
+  tamperScore           Int?
+  labelConsistencyScore Int?
+  duplicateReuseScore   Int?
+  likelyChangeStage     EvidenceCaptureStage?
+  damageSeverity        VisionDamageSeverity?
+  summary               String?               @db.Text
+  findings              Json?
+  modelVersion          String?
+  error                 String?               @db.Text
+  processedAt           DateTime?
+  createdAt             DateTime              @default(now())
+  updatedAt             DateTime              @updatedAt
+
+  @@index([status, createdAt])
+  @@map("evidence_vision_analyses")
+}
+
+model DisputeVisionSummary {
+  id                String                @id @default(cuid())
+  disputeId         String                @unique
+  dispute           Dispute               @relation(fields: [disputeId], references: [id], onDelete: Cascade)
+  status            VisionAnalysisStatus  @default(PENDING)
+  plausibilityScore Int?
+  confidence        Int                   @default(0)
+  likelyChangeStage EvidenceCaptureStage?
+  severity          VisionDamageSeverity?
+  summary           String?               @db.Text
+  keySignals        Json?
+  recommendation    Json?
+  processedAt       DateTime?
+  createdAt         DateTime              @default(now())
+  updatedAt         DateTime              @updatedAt
+
+  @@index([status, updatedAt])
+  @@map("dispute_vision_summaries")
+}
+
 model DisputeMessage {
-  id          String                  @id @default(cuid())
-  disputeId   String
-  dispute     Dispute                 @relation(fields: [disputeId], references: [id], onDelete: Cascade)
-  authorId    String
-  author      User                    @relation(fields: [authorId], references: [id], onDelete: Cascade)
-  authorRole  DisputeMessageAuthorRole
-  message     String                  @db.Text
-  metadata    Json?
-  createdAt   DateTime                @default(now())
+  id         String                   @id @default(cuid())
+  disputeId  String
+  dispute    Dispute                  @relation(fields: [disputeId], references: [id], onDelete: Cascade)
+  authorId   String
+  author     User                     @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  authorRole DisputeMessageAuthorRole
+  message    String                   @db.Text
+  metadata   Json?
+  createdAt  DateTime                 @default(now())
 
   @@index([disputeId, createdAt])
   @@index([authorId, createdAt])
@@ -529,16 +623,16 @@ model DisputeMessage {
 }
 
 model DisputeEvent {
-  id         String           @id @default(cuid())
-  disputeId  String
-  dispute    Dispute          @relation(fields: [disputeId], references: [id], onDelete: Cascade)
-  actorId    String?
-  actor      User?            @relation(fields: [actorId], references: [id], onDelete: SetNull)
-  eventType  DisputeEventType
-  title      String
-  detail     String?          @db.Text
-  metadata   Json?
-  createdAt  DateTime         @default(now())
+  id        String           @id @default(cuid())
+  disputeId String
+  dispute   Dispute          @relation(fields: [disputeId], references: [id], onDelete: Cascade)
+  actorId   String?
+  actor     User?            @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  eventType DisputeEventType
+  title     String
+  detail    String?          @db.Text
+  metadata  Json?
+  createdAt DateTime         @default(now())
 
   @@index([disputeId, createdAt])
   @@index([eventType, createdAt])
@@ -581,7 +675,7 @@ model Notification {
 }
 
 model IdempotencyRequest {
-  id             String   @id @default(cuid())
+  id             String    @id @default(cuid())
   actorId        String
   scope          String
   key            String
@@ -589,8 +683,8 @@ model IdempotencyRequest {
   responseStatus Int?
   responseBody   Json?
   completedAt    DateTime?
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
 
   @@unique([actorId, scope, key])
   @@index([createdAt])

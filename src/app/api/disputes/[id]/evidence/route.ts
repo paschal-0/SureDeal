@@ -1,9 +1,13 @@
 import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { DisputeStatus } from "@prisma/client";
+import { DisputeStatus, Prisma } from "@prisma/client";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { getDisputeEvidenceTypeCodes } from "@/lib/dispute-evidence";
+import {
+  getDisputeEvidenceTypeCodes,
+  getEvidenceCaptureStageCodes,
+  isEvidenceCaptureStageCode,
+} from "@/lib/dispute-evidence";
 import {
   getAllowedEvidenceTypeCodes,
   scoreEvidenceCompleteness,
@@ -16,6 +20,7 @@ import {
 import { uploadEvidenceFile } from "@/lib/evidence-storage";
 import { logger } from "@/lib/logger";
 import { hasAdminPermission } from "@/lib/rbac";
+import { processDisputeVisionAnalyses, queueEvidenceVisionAnalysis } from "@/lib/vision";
 
 export const runtime = "nodejs";
 
@@ -60,6 +65,7 @@ export async function GET(
         evidence: {
           include: {
             uploadedBy: { select: { id: true, name: true, email: true } },
+            visionAnalysis: true,
           },
           orderBy: { createdAt: "desc" },
         },
@@ -159,6 +165,19 @@ export async function POST(
     const descriptionRaw = formData.get("description");
     const description =
       typeof descriptionRaw === "string" ? descriptionRaw.trim() : undefined;
+    const captureStageRaw = formData.get("captureStage");
+    const captureStageCandidate =
+      typeof captureStageRaw === "string" ? captureStageRaw.trim().toUpperCase() : "DISPUTE";
+    const captureStage = isEvidenceCaptureStageCode(captureStageCandidate)
+      ? captureStageCandidate
+      : null;
+    const capturedAtRaw = formData.get("capturedAt");
+    const capturedAtCandidate =
+      typeof capturedAtRaw === "string" && capturedAtRaw.trim().length > 0
+        ? new Date(capturedAtRaw.trim())
+        : null;
+    const captureContextRaw = formData.get("captureContext");
+    let captureContext: Record<string, unknown> | undefined;
 
     if (!(file instanceof File)) {
       return NextResponse.json({ error: "File is required" }, { status: 400 });
@@ -190,6 +209,37 @@ export async function POST(
         { error: "Description must not exceed 500 characters." },
         { status: 400 }
       );
+    }
+    if (!captureStage) {
+      return NextResponse.json(
+        {
+          error: `captureStage must be one of: ${getEvidenceCaptureStageCodes().join(", ")}`,
+        },
+        { status: 400 }
+      );
+    }
+    if (capturedAtCandidate && Number.isNaN(capturedAtCandidate.getTime())) {
+      return NextResponse.json(
+        { error: "capturedAt must be a valid ISO-8601 datetime." },
+        { status: 400 }
+      );
+    }
+    if (typeof captureContextRaw === "string" && captureContextRaw.trim().length > 0) {
+      try {
+        const parsed = JSON.parse(captureContextRaw);
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          return NextResponse.json(
+            { error: "captureContext must be a JSON object." },
+            { status: 400 }
+          );
+        }
+        captureContext = parsed as Record<string, unknown>;
+      } catch {
+        return NextResponse.json(
+          { error: "captureContext must be a valid JSON string." },
+          { status: 400 }
+        );
+      }
     }
 
     const allowedEvidenceTypes = Array.from(
@@ -225,6 +275,9 @@ export async function POST(
         fileHash,
         fileType: file.type,
         evidenceType,
+        captureStage,
+        capturedAt: capturedAtCandidate || undefined,
+        captureContext: captureContext as Prisma.InputJsonValue | undefined,
         fileName: (file.name || "evidence").slice(0, 200),
         description,
       },
@@ -277,6 +330,10 @@ export async function POST(
             missingRequired: evidenceQuality.missingRequired,
             lastUpdatedAt: new Date().toISOString(),
           },
+          vision: {
+            status: "PENDING",
+            lastQueuedAt: new Date().toISOString(),
+          },
           auditChecklist: {
             ...previousChecklist,
             evidenceCollected: evidenceQuality.score >= 100,
@@ -295,11 +352,28 @@ export async function POST(
         metadata: {
           evidenceId: evidence.id,
           evidenceType,
+          captureStage,
           evidenceScore: evidenceQuality.score,
           missingRequired: evidenceQuality.missingRequired,
         },
       },
     });
+
+    await queueEvidenceVisionAnalysis({
+      evidenceId: evidence.id,
+      disputeId: dispute.id,
+    });
+
+    // Best-effort immediate processing for admin visibility; lifecycle handles backlog.
+    try {
+      await processDisputeVisionAnalyses(dispute.id);
+    } catch (visionError) {
+      logger.warn("Vision analysis deferred to async processor", {
+        disputeId: dispute.id,
+        evidenceId: evidence.id,
+        error: visionError instanceof Error ? visionError.message : "unknown",
+      });
+    }
 
     return NextResponse.json(
       {

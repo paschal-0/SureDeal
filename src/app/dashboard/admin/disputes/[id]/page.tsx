@@ -1,4 +1,4 @@
-import Link from "next/link";
+﻿import Link from "next/link";
 import { redirect } from "next/navigation";
 import { DisputeStatus, EscrowStatus } from "@prisma/client";
 import {
@@ -13,6 +13,7 @@ import {
   Settings,
   ShieldCheck,
   Store,
+  Truck,
   User,
 } from "lucide-react";
 import { auth } from "@/lib/auth";
@@ -126,14 +127,21 @@ export default async function AdminDisputeDetailWorkbenchPage({
         include: {
           buyer: { select: { id: true, name: true, email: true, kycStatus: true } },
           seller: { select: { id: true, name: true, email: true, kycStatus: true } },
+          stageEvidence: {
+            include: { uploadedBy: { select: { id: true, name: true, email: true } } },
+            orderBy: { createdAt: "asc" },
+            take: 80,
+          },
         },
       },
       evidence: {
         include: {
           uploadedBy: { select: { id: true, name: true, email: true } },
+          visionAnalysis: true,
         },
         orderBy: { createdAt: "asc" },
       },
+      visionSummary: true,
       messages: {
         include: {
           author: { select: { id: true, name: true, email: true } },
@@ -284,7 +292,7 @@ export default async function AdminDisputeDetailWorkbenchPage({
               <span className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#747963] dark:text-[#8B97B5]">Escrow Summary</span>
               <div className="mt-3 rounded-3xl bg-white dark:bg-[#111A42] p-4">
                 <span className="font-mono text-5xl font-bold text-[#007431] md:text-3xl">
-                  {formatCurrency(dispute.escrow.amount, dispute.escrow.currency).replace(/^[^\d-+]+/, "₦")}
+                  {formatCurrency(dispute.escrow.amount, dispute.escrow.currency).replace(/^[^\d-+]+/, "â‚¦")}
                 </span>
                 <p className="mt-1 text-sm text-[#747963] dark:text-[#8B97B5]">Secured in Vault {dispute.escrow.id.slice(0, 4).toUpperCase()}</p>
               </div>
@@ -350,7 +358,7 @@ export default async function AdminDisputeDetailWorkbenchPage({
             </div>
           </header>
 
-          <div className="mb-8 grid gap-4 md:grid-cols-3">
+          <div className="mb-8 grid gap-4 md:grid-cols-4">
             <div className="rounded-2xl bg-white dark:bg-[#111A42] p-4">
               <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#747963] dark:text-[#8B97B5]">
                 Risk Rating
@@ -373,6 +381,20 @@ export default async function AdminDisputeDetailWorkbenchPage({
               <p className="mt-1 text-2xl font-bold text-[#006C52]">{dispute.evidenceScore}%</p>
               <p className="mt-1 text-xs text-[#747963] dark:text-[#8B97B5]">
                 Required: {checklist?.required?.join(", ") || "N/A"}
+              </p>
+            </div>
+            <div className="rounded-2xl bg-white dark:bg-[#111A42] p-4">
+              <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#747963] dark:text-[#8B97B5]">
+                Vision Plausibility
+              </p>
+              <p className="mt-1 text-2xl font-bold text-[#4F6600]">
+                {typeof dispute.visionSummary?.plausibilityScore === "number"
+                  ? `${dispute.visionSummary.plausibilityScore}%`
+                  : "--"}
+              </p>
+              <p className="mt-1 text-xs text-[#747963] dark:text-[#8B97B5]">
+                {(dispute.visionSummary?.status || "PENDING").replaceAll("_", " ")} â€¢{" "}
+                {(dispute.visionSummary?.severity || "N/A").replaceAll("_", " ")}
               </p>
             </div>
           </div>
@@ -416,7 +438,50 @@ export default async function AdminDisputeDetailWorkbenchPage({
                       <div className="min-w-0">
                         <p className="truncate text-sm font-bold">{evidence.fileName}</p>
                         <p className="font-mono text-[10px] text-[#747963] dark:text-[#8B97B5]">
-                          {evidence.fileType.toUpperCase()} • {formatTimelineStamp(evidence.createdAt)}
+                          {evidence.fileType.toUpperCase()} / {formatTimelineStamp(evidence.createdAt)}
+                        </p>
+                        {evidence.visionAnalysis ? (
+                          <p className="mt-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-[#4F6600]">
+                            CV {evidence.visionAnalysis.status} / Dmg{" "}
+                            {evidence.visionAnalysis.damageScore ?? 0} / Tamper{" "}
+                            {evidence.visionAnalysis.tamperScore ?? 0}
+                          </p>
+                        ) : (
+                          <p className="mt-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-[#747963] dark:text-[#8B97B5]">
+                            CV pending
+                          </p>
+                        )}
+                      </div>
+                      <Download className="ml-auto h-4 w-4 text-[#747963] dark:text-[#8B97B5]" />
+                    </a>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="relative pl-14">
+              <div className="absolute left-0 top-1 flex h-11 w-11 items-center justify-center rounded-full bg-white dark:bg-[#111A42] outline outline-4 outline-[#F8FAF3]">
+                <Truck className="h-4 w-4 text-[#747963] dark:text-[#8B97B5]" />
+              </div>
+              {dispute.escrow.stageEvidence.length === 0 ? (
+                <div className="rounded-3xl border border-dashed border-[#C4C9AF] dark:border-[#2A3550] bg-white dark:bg-[#111A42] p-6 text-sm text-[#747963] dark:text-[#8B97B5]">
+                  No pre-dispute stage evidence uploaded on this escrow.
+                </div>
+              ) : (
+                <div className="grid gap-4 md:grid-cols-2">
+                  {dispute.escrow.stageEvidence.map((evidence) => (
+                    <a
+                      key={evidence.id}
+                      href={`/api/escrows/${dispute.escrow.id}/evidence/${evidence.id}/download`}
+                      className="flex items-center gap-4 rounded-3xl bg-white dark:bg-[#111A42] p-4 shadow-[0_40px_60px_-20px_rgba(25,28,24,0.04)] transition-transform hover:-translate-y-0.5"
+                    >
+                      <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#F2F4ED] dark:bg-[#0B1227] text-[#006C52]">
+                        <FileText className="h-4 w-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-bold">{evidence.fileName}</p>
+                        <p className="font-mono text-[10px] text-[#747963] dark:text-[#8B97B5]">
+                          {evidence.captureStage.replaceAll("_", " ")} / {formatTimelineStamp(evidence.createdAt)}
                         </p>
                       </div>
                       <Download className="ml-auto h-4 w-4 text-[#747963] dark:text-[#8B97B5]" />
@@ -541,5 +606,6 @@ export default async function AdminDisputeDetailWorkbenchPage({
     </div>
   );
 }
+
 
 

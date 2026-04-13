@@ -4,6 +4,7 @@ import { initiateEscrowPayout, transitionEscrow } from "./escrow-engine";
 import { logger } from "./logger";
 import { notifyUsers } from "./notifications";
 import { processPayoutOrchestrationQueue } from "./payout-orchestration";
+import { processPendingVisionAnalyses } from "./vision";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_DISPUTE_ESCALATION_DAYS = 3;
@@ -34,6 +35,12 @@ export interface LifecycleAutomationSummary {
     completed: number;
     retried: number;
     deadLettered: number;
+  };
+  vision: {
+    checked: number;
+    completed: number;
+    failed: number;
+    touchedDisputes: number;
   };
   errors: string[];
 }
@@ -86,6 +93,12 @@ export async function runEscrowLifecycleAutomation(options?: {
       completed: 0,
       retried: 0,
       deadLettered: 0,
+    },
+    vision: {
+      checked: 0,
+      completed: 0,
+      failed: 0,
+      touchedDisputes: 0,
     },
     errors: [],
   };
@@ -437,6 +450,16 @@ export async function runEscrowLifecycleAutomation(options?: {
     deadLettered: payoutQueue.deadLettered,
   };
   summary.errors.push(...payoutQueue.errors);
+
+  const visionQueue = await processPendingVisionAnalyses({
+    limit: Math.max(limit, 30),
+  });
+  summary.vision = {
+    checked: visionQueue.checked,
+    completed: visionQueue.completed,
+    failed: visionQueue.failed,
+    touchedDisputes: visionQueue.touchedDisputes,
+  };
 
   return summary;
 }

@@ -3,6 +3,7 @@ import type { NextRequest } from "next/server";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { uploadEvidenceFile } from "@/lib/evidence-storage";
+import { processDisputeVisionAnalyses, queueEvidenceVisionAnalysis } from "@/lib/vision";
 import { GET, POST } from "./route";
 
 vi.mock("@/lib/auth", () => ({
@@ -28,6 +29,11 @@ vi.mock("@/lib/db", () => ({
 
 vi.mock("@/lib/evidence-storage", () => ({
   uploadEvidenceFile: vi.fn(),
+}));
+
+vi.mock("@/lib/vision", () => ({
+  queueEvidenceVisionAnalysis: vi.fn(),
+  processDisputeVisionAnalyses: vi.fn(),
 }));
 
 vi.mock("@/lib/logger", () => ({
@@ -59,6 +65,8 @@ describe("dispute evidence route", () => {
   const mockedAuth = vi.mocked(auth);
   const mockedDb = vi.mocked(db, true);
   const mockedUploadEvidenceFile = vi.mocked(uploadEvidenceFile);
+  const mockedQueueEvidenceVisionAnalysis = vi.mocked(queueEvidenceVisionAnalysis);
+  const mockedProcessDisputeVisionAnalyses = vi.mocked(processDisputeVisionAnalyses);
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -107,6 +115,13 @@ describe("dispute evidence route", () => {
     ] as never);
     mockedDb.dispute.update.mockResolvedValue({ id: "dsp_1" } as never);
     mockedDb.disputeEvent.create.mockResolvedValue({ id: "evt_1" } as never);
+    mockedQueueEvidenceVisionAnalysis.mockResolvedValue(undefined);
+    mockedProcessDisputeVisionAnalyses.mockResolvedValue({
+      checked: 1,
+      completed: 1,
+      failed: 0,
+      touchedDisputes: 1,
+    } as never);
 
     const formData = new FormData();
     formData.append("file", new File(["proof"], "proof.txt", { type: "text/plain" }));
@@ -119,6 +134,10 @@ describe("dispute evidence route", () => {
 
     expect(response.status).toBe(201);
     expect(mockedUploadEvidenceFile).toHaveBeenCalled();
+    expect(mockedQueueEvidenceVisionAnalysis).toHaveBeenCalledWith({
+      evidenceId: "ev_1",
+      disputeId: "dsp_1",
+    });
     expect(payload.evidence.downloadUrl).toBe(
       "/api/disputes/dsp_1/evidence/ev_1/download"
     );

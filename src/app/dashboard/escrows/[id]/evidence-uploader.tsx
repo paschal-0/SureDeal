@@ -3,7 +3,10 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2, Paperclip, Upload } from "lucide-react";
-import { DISPUTE_EVIDENCE_TYPE_OPTIONS } from "@/lib/dispute-evidence";
+import {
+  DISPUTE_EVIDENCE_TYPE_OPTIONS,
+  EVIDENCE_CAPTURE_STAGE_OPTIONS,
+} from "@/lib/dispute-evidence";
 import { MAX_EVIDENCE_FILE_SIZE_BYTES } from "@/lib/evidence-config";
 
 interface EvidenceUploaderProps {
@@ -14,6 +17,7 @@ export function EvidenceUploader({ disputeId }: EvidenceUploaderProps) {
   const router = useRouter();
   const [file, setFile] = useState<File | null>(null);
   const [evidenceType, setEvidenceType] = useState("ORDER_PROOF");
+  const [captureStage, setCaptureStage] = useState("DISPUTE");
   const [description, setDescription] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -38,6 +42,7 @@ export function EvidenceUploader({ disputeId }: EvidenceUploaderProps) {
       const payload = new FormData();
       payload.append("file", file);
       payload.append("evidenceType", evidenceType);
+      payload.append("captureStage", captureStage);
       if (description.trim()) payload.append("description", description.trim());
 
       const response = await fetch(`/api/disputes/${disputeId}/evidence`, {
@@ -89,6 +94,17 @@ export function EvidenceUploader({ disputeId }: EvidenceUploaderProps) {
         className="w-full rounded-[16px] border-none bg-[#EDEFE8] dark:bg-[#111A42] px-3 py-2.5 text-xs font-semibold uppercase tracking-[0.08em] text-[#444935] dark:text-[#9EA8CC] focus:ring-2 focus:ring-[#C8F542]"
       >
         {DISPUTE_EVIDENCE_TYPE_OPTIONS.map((option) => (
+          <option key={option.code} value={option.code}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+      <select
+        value={captureStage}
+        onChange={(event) => setCaptureStage(event.target.value)}
+        className="w-full rounded-[16px] border-none bg-[#EDEFE8] dark:bg-[#111A42] px-3 py-2.5 text-xs font-semibold uppercase tracking-[0.08em] text-[#444935] dark:text-[#9EA8CC] focus:ring-2 focus:ring-[#C8F542]"
+      >
+        {EVIDENCE_CAPTURE_STAGE_OPTIONS.map((option) => (
           <option key={option.code} value={option.code}>
             {option.label}
           </option>

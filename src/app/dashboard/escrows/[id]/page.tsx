@@ -23,6 +23,7 @@ import {
 import { EscrowActions, type EscrowActionKey } from "./actions-client";
 import { EscrowNotes } from "./escrow-notes";
 import { EvidenceUploader } from "./evidence-uploader";
+import { StageEvidenceUploader } from "./stage-evidence-uploader";
 import { DisputeThreadClient } from "@/app/dashboard/_components/dispute-thread-client";
 import { EscrowStatus } from "@prisma/client";
 
@@ -89,6 +90,10 @@ export default async function EscrowDetailPage({ params }: { params: Promise<{ i
         },
         orderBy: { createdAt: "desc" },
       },
+      stageEvidence: {
+        include: { uploadedBy: { select: { name: true, email: true } } },
+        orderBy: { createdAt: "desc" },
+      },
       transactions: {
         include: { user: { select: { name: true, email: true } } },
         orderBy: { createdAt: "desc" },
@@ -135,14 +140,26 @@ export default async function EscrowDetailPage({ params }: { params: Promise<{ i
     (isBuyer || isSeller) &&
     disputeOpenStatuses.includes(escrow.status);
 
-  const evidenceFiles = escrow.disputes.flatMap((dispute) =>
-    dispute.evidence.map((evidence) => ({
-      disputeId: dispute.id,
-      evidenceId: evidence.id,
+  const evidenceFiles = [
+    ...escrow.stageEvidence.map((evidence) => ({
+      id: evidence.id,
       fileName: evidence.fileName,
       fileType: evidence.fileType,
-    }))
-  );
+      source: "ESCROW_STAGE" as const,
+      href: `/api/escrows/${escrow.id}/evidence/${evidence.id}/download`,
+      badge: evidence.captureStage.replaceAll("_", " "),
+    })),
+    ...escrow.disputes.flatMap((dispute) =>
+      dispute.evidence.map((evidence) => ({
+        id: evidence.id,
+        fileName: evidence.fileName,
+        fileType: evidence.fileType,
+        source: "DISPUTE" as const,
+        href: `/api/disputes/${dispute.id}/evidence/${evidence.id}/download`,
+        badge: "DISPUTE",
+      }))
+    ),
+  ];
 
   const headerActions: EscrowActionKey[] = ["pay", "fund", "deliver", "confirm"];
   const payoutActions: EscrowActionKey[] = ["confirm", "settle", "refund"];
@@ -454,8 +471,8 @@ export default async function EscrowDetailPage({ params }: { params: Promise<{ i
                 ) : (
                   evidenceFiles.slice(0, 6).map((file) => (
                     <a
-                      key={file.evidenceId}
-                      href={`/api/disputes/${file.disputeId}/evidence/${file.evidenceId}/download`}
+                      key={file.id}
+                      href={file.href}
                       className="flex items-center justify-between rounded-xl border border-[#C4C9AF] dark:border-[#2A3550]/30 bg-[#F8FAF3] dark:bg-[#050813] p-3 transition-colors hover:bg-[#F2F4ED] dark:bg-[#0B1227]"
                     >
                       <div className="flex items-center gap-3">
@@ -465,12 +482,19 @@ export default async function EscrowDetailPage({ params }: { params: Promise<{ i
                           <FileText className="h-4 w-4 text-[#006C52]" />
                         )}
                         <span className="text-xs font-medium text-[#191C18] dark:text-[#EFF2EB]">{file.fileName}</span>
+                        <span className="rounded-full bg-[#E7E9E2] dark:bg-[#171F3D] px-2 py-0.5 text-[9px] font-bold uppercase tracking-[0.08em] text-[#747963] dark:text-[#8B97B5]">
+                          {file.badge}
+                        </span>
                       </div>
                       <Download className="h-4 w-4 text-[#747963] dark:text-[#8B97B5]" />
                     </a>
                   ))
                 )}
               </div>
+
+              {(isBuyer || isSeller) ? (
+                <StageEvidenceUploader escrowId={escrow.id} />
+              ) : null}
 
               {escrow.disputes
                 .filter((dispute) =>

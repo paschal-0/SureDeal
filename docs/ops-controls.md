@@ -55,6 +55,10 @@ Use this with [operations-runbook.md](/c:/Users/LENOVO/Documents/SureDeal/docs/o
   - Same public key exposed to browser clients for subscription registration.
 - Push delivery runs only when all VAPID variables are configured and user has enabled `pushEnabled`.
 
+### Dispute vision processing
+- `DISPUTE_VISION_API_KEY`
+  - Optional key for cron/system-triggered dispute vision queue processing endpoint (`/api/admin/disputes/vision/run`).
+
 ## 3. Payout Orchestration States
 - `AWAITING_APPROVAL`: queued, waiting for explicit approval
 - `QUEUED`: created and dispatched, pending provider confirmation
@@ -153,3 +157,25 @@ Expected result:
   - Resolver checks decision-matrix alignment; playbook overrides require explicit rationale.
 - Quality loop:
   - Operations metrics now include 30-day dispute quality indicators (resolution speed, override rate, repeat disputer rate, evidence completeness).
+
+## 10. Computer Vision (Admin-Assist) Controls
+- Scope:
+  - Vision results are advisory signals for admins only.
+  - Vision outputs do not auto-resolve disputes or move funds.
+- Data sources:
+  - Escrow stage evidence (`PRE_SHIPMENT`, `HANDOFF`, `DELIVERY`) from `/api/escrows/:id/evidence`.
+  - Dispute evidence (`DISPUTE`) from `/api/disputes/:id/evidence`.
+- Processing path:
+  - Evidence upload queues per-file vision analysis.
+  - Lifecycle automation and optional manual endpoint drain pending jobs.
+  - Dispute-level synthesis writes plausibility score, severity, and likely change stage.
+- Manual run:
+```bash
+curl -X POST "https://<host>/api/admin/disputes/vision/run" \
+  -H "content-type: application/json" \
+  -H "x-dispute-vision-key: <DISPUTE_VISION_API_KEY>" \
+  -d '{"limit": 100}'
+```
+- Operational check:
+  - Confirm `admin.dispute.vision.run` or `system.dispute.vision.run` in audit logs.
+  - Confirm dispute events include `Vision analysis updated`.

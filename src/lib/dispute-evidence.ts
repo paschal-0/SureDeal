@@ -15,7 +15,15 @@ export const DISPUTE_EVIDENCE_TYPE_OPTIONS = [
   { code: "ACCEPTANCE_PROOF", label: "Acceptance proof" },
 ] as const;
 
+export const EVIDENCE_CAPTURE_STAGE_OPTIONS = [
+  { code: "PRE_SHIPMENT", label: "Pre-shipment" },
+  { code: "HANDOFF", label: "Handoff" },
+  { code: "DELIVERY", label: "Delivery" },
+  { code: "DISPUTE", label: "Dispute evidence" },
+] as const;
+
 export type DisputeEvidenceTypeCode = (typeof DISPUTE_EVIDENCE_TYPE_OPTIONS)[number]["code"];
+export type EvidenceCaptureStageCode = (typeof EVIDENCE_CAPTURE_STAGE_OPTIONS)[number]["code"];
 
 export function getDisputeEvidenceTypeCodes() {
   return DISPUTE_EVIDENCE_TYPE_OPTIONS.map((option) => option.code);
@@ -24,4 +32,13 @@ export function getDisputeEvidenceTypeCodes() {
 export function isDisputeEvidenceTypeCode(value: string) {
   const normalized = value.trim().toUpperCase();
   return getDisputeEvidenceTypeCodes().includes(normalized as DisputeEvidenceTypeCode);
+}
+
+export function getEvidenceCaptureStageCodes() {
+  return EVIDENCE_CAPTURE_STAGE_OPTIONS.map((option) => option.code);
+}
+
+export function isEvidenceCaptureStageCode(value: string): value is EvidenceCaptureStageCode {
+  const normalized = value.trim().toUpperCase();
+  return getEvidenceCaptureStageCodes().includes(normalized as EvidenceCaptureStageCode);
 }

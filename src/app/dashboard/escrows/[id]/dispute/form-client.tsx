@@ -14,7 +14,10 @@ import {
   MAX_EVIDENCE_FILE_SIZE_BYTES,
   MAX_EVIDENCE_FILES_PER_DISPUTE,
 } from "@/lib/evidence-config";
-import { DISPUTE_EVIDENCE_TYPE_OPTIONS } from "@/lib/dispute-evidence";
+import {
+  DISPUTE_EVIDENCE_TYPE_OPTIONS,
+  EVIDENCE_CAPTURE_STAGE_OPTIONS,
+} from "@/lib/dispute-evidence";
 
 const DISPUTE_REASONS = [
   { value: "NON_DELIVERY", label: "Item not delivered" },
@@ -40,6 +43,7 @@ export function DisputeForm({ escrowId }: { escrowId: string }) {
   const [description, setDescription] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [evidenceType, setEvidenceType] = useState("ORDER_PROOF");
+  const [captureStage, setCaptureStage] = useState("DISPUTE");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
@@ -76,6 +80,7 @@ export function DisputeForm({ escrowId }: { escrowId: string }) {
         const payload = new FormData();
         payload.append("file", file);
         payload.append("evidenceType", evidenceType);
+        payload.append("captureStage", captureStage);
 
         const uploadResponse = await fetch(`/api/disputes/${data.dispute.id}/evidence`, {
           method: "POST",
@@ -190,8 +195,22 @@ export function DisputeForm({ escrowId }: { escrowId: string }) {
                 <option key={option.code} value={option.code}>
                   {option.label}
                 </option>
-              ))}
-            </select>
+                ))}
+              </select>
+              <label className="mb-2 mt-3 block font-label text-[10px] font-bold uppercase tracking-[0.2em] text-[#747963] dark:text-[#8B97B5]">
+                Capture Stage
+              </label>
+              <select
+                value={captureStage}
+                onChange={(event) => setCaptureStage(event.target.value)}
+                className="w-full rounded-[16px] border-none bg-white dark:bg-[#0B1227] px-3 py-2.5 text-sm font-semibold text-[#191C18] dark:text-[#EFF2EB] focus:ring-2 focus:ring-[#C8F542]"
+              >
+                {EVIDENCE_CAPTURE_STAGE_OPTIONS.map((option) => (
+                  <option key={option.code} value={option.code}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
           </div>
 
           <label className="group flex cursor-pointer flex-col items-center justify-center gap-4 rounded-[28px] border-2 border-dashed border-[#C4C9AF] dark:border-[#2A3550] p-10 text-center transition-colors hover:bg-[#F2F4ED] dark:bg-[#0B1227]">

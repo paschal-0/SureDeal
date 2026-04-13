@@ -4,6 +4,7 @@ import { initiateEscrowPayout, transitionEscrow } from "./escrow-engine";
 import { runEscrowLifecycleAutomation } from "./lifecycle";
 import { notifyUsers } from "./notifications";
 import { processPayoutOrchestrationQueue } from "./payout-orchestration";
+import { processPendingVisionAnalyses } from "./vision";
 
 vi.mock("./db", () => ({
   db: {
@@ -40,12 +41,22 @@ vi.mock("./payout-orchestration", () => ({
   })),
 }));
 
+vi.mock("./vision", () => ({
+  processPendingVisionAnalyses: vi.fn(async () => ({
+    checked: 0,
+    completed: 0,
+    failed: 0,
+    touchedDisputes: 0,
+  })),
+}));
+
 describe("runEscrowLifecycleAutomation", () => {
   const mockedDb = vi.mocked(db, true);
   const mockedTransitionEscrow = vi.mocked(transitionEscrow);
   const mockedInitiateEscrowPayout = vi.mocked(initiateEscrowPayout);
   const mockedNotifyUsers = vi.mocked(notifyUsers);
   const mockedProcessPayoutOrchestrationQueue = vi.mocked(processPayoutOrchestrationQueue);
+  const mockedProcessPendingVisionAnalyses = vi.mocked(processPendingVisionAnalyses);
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -66,6 +77,12 @@ describe("runEscrowLifecycleAutomation", () => {
       retried: 0,
       deadLettered: 0,
       errors: [],
+    });
+    mockedProcessPendingVisionAnalyses.mockResolvedValue({
+      checked: 0,
+      completed: 0,
+      failed: 0,
+      touchedDisputes: 0,
     });
   });
 
