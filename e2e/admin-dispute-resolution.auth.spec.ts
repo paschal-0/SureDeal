@@ -25,6 +25,10 @@ test.describe("Authenticated admin dispute flow", () => {
       "E2E automated review: refund buyer approved."
     );
     await page.getByRole("button", { name: /refund buyer/i }).click();
+    await expect(page.getByRole("heading", { name: /dispute actions/i })).not.toBeVisible({
+      timeout: 20000,
+    });
+    await page.reload();
 
     await expect(disputeRow).not.toBeVisible({ timeout: 20000 });
   });
