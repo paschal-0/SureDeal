@@ -6,6 +6,7 @@ import { initiateEscrowPayout } from "@/lib/escrow-engine";
 import { runIdempotentJson } from "@/lib/idempotency";
 import { consumeRateLimit, getRequestIp } from "@/lib/rate-limit";
 import { hasAdminPermission } from "@/lib/rbac";
+import { isRiskBlockedError } from "@/lib/risk-engine";
 
 export async function POST(
   req: NextRequest,
@@ -60,7 +61,12 @@ export async function POST(
           };
         }
 
-        const result = await initiateEscrowPayout(id);
+        const result = await initiateEscrowPayout(id, {
+          initiatedById: session.user.id,
+          ipAddress: ip,
+          userAgent: req.headers.get("user-agent") || undefined,
+          source: "api.escrow.settle",
+        });
         if (hasAdminPermission(session.user.role, "ESCROW_FORCE_ACTIONS")) {
           await writeAdminAuditLog({
             actorId: session.user.id,
@@ -91,6 +97,9 @@ export async function POST(
       },
     });
   } catch (error) {
+    if (isRiskBlockedError(error)) {
+      return NextResponse.json(error.payload, { status: error.status });
+    }
     if (error instanceof Error) {
       return NextResponse.json({ error: error.message }, { status: 400 });
     }

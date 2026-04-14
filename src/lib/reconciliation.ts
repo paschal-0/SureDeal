@@ -1,4 +1,4 @@
-import { EscrowStatus } from "@prisma/client";
+import { EscrowStatus, Prisma } from "@prisma/client";
 import { db } from "./db";
 import { computeEscrowLedgerBalanceKobo } from "./ledger";
 import {
@@ -10,7 +10,12 @@ import {
 } from "./escrow-engine";
 import { logger } from "./logger";
 import { sendOpsAlert } from "./ops-alert";
-import { verifyPayment, verifyRefund, verifyTransfer } from "./payments";
+import {
+    getProviderAvailableBalanceKobo,
+    verifyPayment,
+    verifyRefund,
+    verifyTransfer,
+} from "./payments";
 import { getPayoutFreezeThresholdKobo } from "./payout-policy";
 import { processPayoutOrchestrationQueue } from "./payout-orchestration";
 
@@ -55,17 +60,31 @@ export interface ReconciliationSummary {
     };
     controls: {
         providerAvailableBalanceKobo: string | null;
+        bankAvailableBalanceKobo: string | null;
         platformExpectedBalanceKobo: string;
         varianceKobo: string | null;
+        bankVarianceKobo: string | null;
         payoutFreezeActivated: boolean;
     };
     errors: string[];
+}
+
+export interface DailyReconciliationResult {
+    ran: boolean;
+    dayId: string;
+    summary: ReconciliationSummary | null;
+    reason?: "already_ran";
+    providerBalanceSource?: "paystack" | "override" | "env" | "unavailable";
 }
 
 function asBigInt(value: bigint | number | string) {
     if (typeof value === "bigint") return value;
     if (typeof value === "number") return BigInt(Math.round(value));
     return BigInt(value);
+}
+
+function utcDayId(value: Date) {
+    return value.toISOString().slice(0, 10);
 }
 
 async function computePlatformExpectedBalanceKobo() {
@@ -94,6 +113,7 @@ async function computePlatformExpectedBalanceKobo() {
 export async function runFinancialReconciliation(options?: {
     limit?: number;
     providerAvailableBalanceKobo?: bigint | number | string;
+    bankAvailableBalanceKobo?: bigint | number | string;
     freezeThresholdKobo?: bigint | number | string;
 }) {
     const limit = options?.limit ?? 50;
@@ -111,8 +131,13 @@ export async function runFinancialReconciliation(options?: {
                 typeof options?.providerAvailableBalanceKobo !== "undefined"
                     ? String(options.providerAvailableBalanceKobo)
                     : null,
+            bankAvailableBalanceKobo:
+                typeof options?.bankAvailableBalanceKobo !== "undefined"
+                    ? String(options.bankAvailableBalanceKobo)
+                    : null,
             platformExpectedBalanceKobo: "0",
             varianceKobo: null,
+            bankVarianceKobo: null,
             payoutFreezeActivated: false,
         },
         errors: [],
@@ -258,55 +283,181 @@ export async function runFinancialReconciliation(options?: {
     const expectedBalance = await computePlatformExpectedBalanceKobo();
     summary.controls.platformExpectedBalanceKobo = expectedBalance.toString();
 
-    if (typeof options?.providerAvailableBalanceKobo !== "undefined") {
-        const providerBalance = asBigInt(options.providerAvailableBalanceKobo);
-        const variance = providerBalance - expectedBalance;
-        summary.controls.varianceKobo = variance.toString();
-        const threshold = asBigInt(
-            typeof options.freezeThresholdKobo !== "undefined"
-                ? options.freezeThresholdKobo
-                : getPayoutFreezeThresholdKobo()
-        );
+    const threshold = asBigInt(
+        typeof options?.freezeThresholdKobo !== "undefined"
+            ? options.freezeThresholdKobo
+            : getPayoutFreezeThresholdKobo()
+    );
+    const providerVariance =
+        typeof options?.providerAvailableBalanceKobo !== "undefined"
+            ? asBigInt(options.providerAvailableBalanceKobo) - expectedBalance
+            : null;
+    const bankVariance =
+        typeof options?.bankAvailableBalanceKobo !== "undefined"
+            ? asBigInt(options.bankAvailableBalanceKobo) - expectedBalance
+            : null;
+    if (providerVariance !== null) {
+        summary.controls.varianceKobo = providerVariance.toString();
+    }
+    if (bankVariance !== null) {
+        summary.controls.bankVarianceKobo = bankVariance.toString();
+    }
 
-        if (variance < -threshold || variance > threshold) {
-            summary.controls.payoutFreezeActivated = true;
-            await db.adminAuditLog.create({
-                data: {
-                    action: "system.payout.freeze",
-                    targetType: "control",
-                    targetId: "payouts",
-                    metadata: {
-                        reason: "reconciliation_mismatch",
-                        varianceKobo: variance.toString(),
-                        providerBalanceKobo: providerBalance.toString(),
-                        expectedBalanceKobo: expectedBalance.toString(),
-                    },
-                },
-            });
-            await sendOpsAlert({
-                event: "reconciliation.payout.freeze",
-                severity: "critical",
-                message: "Payout execution frozen due to reconciliation mismatch.",
-                context: {
-                    varianceKobo: variance.toString(),
-                    providerBalanceKobo: providerBalance.toString(),
+    const providerOutOfBand =
+        providerVariance !== null &&
+        (providerVariance < -threshold || providerVariance > threshold);
+    const bankOutOfBand =
+        bankVariance !== null &&
+        (bankVariance < -threshold || bankVariance > threshold);
+
+    if (providerOutOfBand || bankOutOfBand) {
+        summary.controls.payoutFreezeActivated = true;
+        await db.adminAuditLog.create({
+            data: {
+                action: "system.payout.freeze",
+                targetType: "control",
+                targetId: "payouts",
+                metadata: {
+                    reason: "reconciliation_mismatch",
+                    varianceKobo: providerVariance !== null ? providerVariance.toString() : null,
+                    bankVarianceKobo: bankVariance !== null ? bankVariance.toString() : null,
+                    providerBalanceKobo:
+                        typeof options?.providerAvailableBalanceKobo !== "undefined"
+                            ? String(options.providerAvailableBalanceKobo)
+                            : null,
+                    bankBalanceKobo:
+                        typeof options?.bankAvailableBalanceKobo !== "undefined"
+                            ? String(options.bankAvailableBalanceKobo)
+                            : null,
                     expectedBalanceKobo: expectedBalance.toString(),
                 },
-            });
-        } else {
-            await db.adminAuditLog.create({
-                data: {
-                    action: "system.payout.unfreeze",
-                    targetType: "control",
-                    targetId: "payouts",
-                    metadata: {
-                        reason: "reconciliation_in_tolerance",
-                        varianceKobo: variance.toString(),
-                    },
+            },
+        });
+        await sendOpsAlert({
+            event: "reconciliation.payout.freeze",
+            severity: "critical",
+            message: "Payout execution frozen due to reconciliation mismatch.",
+            context: {
+                varianceKobo: providerVariance !== null ? providerVariance.toString() : null,
+                bankVarianceKobo: bankVariance !== null ? bankVariance.toString() : null,
+                expectedBalanceKobo: expectedBalance.toString(),
+            },
+        });
+    } else if (
+        typeof options?.providerAvailableBalanceKobo !== "undefined" ||
+        typeof options?.bankAvailableBalanceKobo !== "undefined"
+    ) {
+        await db.adminAuditLog.create({
+            data: {
+                action: "system.payout.unfreeze",
+                targetType: "control",
+                targetId: "payouts",
+                metadata: {
+                    reason: "reconciliation_in_tolerance",
+                    varianceKobo: providerVariance !== null ? providerVariance.toString() : null,
+                    bankVarianceKobo: bankVariance !== null ? bankVariance.toString() : null,
+                },
+            },
+        });
+    }
+
+    return summary;
+}
+
+export async function runDailyFinancialReconciliation(options?: {
+    now?: Date;
+    force?: boolean;
+    limit?: number;
+    providerAvailableBalanceKobo?: bigint | number | string;
+    bankAvailableBalanceKobo?: bigint | number | string;
+    freezeThresholdKobo?: bigint | number | string;
+}) {
+    const now = options?.now ?? new Date();
+    const dayId = utcDayId(now);
+    if (!options?.force) {
+        const existing = await db.adminAuditLog.findFirst({
+            where: {
+                action: "system.reconciliation.daily.run",
+                targetType: "reconciliation",
+                targetId: dayId,
+            },
+            select: { id: true },
+        });
+        if (existing) {
+            return {
+                ran: false,
+                dayId,
+                summary: null,
+                reason: "already_ran",
+            } satisfies DailyReconciliationResult;
+        }
+    }
+
+    let providerBalance: string | undefined;
+    let bankBalance: string | undefined;
+    let providerBalanceSource: DailyReconciliationResult["providerBalanceSource"] = "unavailable";
+
+    if (typeof options?.providerAvailableBalanceKobo !== "undefined") {
+        providerBalance = String(options.providerAvailableBalanceKobo);
+        providerBalanceSource = "override";
+    } else if (process.env.RECON_PROVIDER_AVAILABLE_BALANCE_KOBO) {
+        providerBalance = process.env.RECON_PROVIDER_AVAILABLE_BALANCE_KOBO;
+        providerBalanceSource = "env";
+    } else {
+        try {
+            const liveBalance = await getProviderAvailableBalanceKobo("NGN");
+            providerBalance = liveBalance.toString();
+            providerBalanceSource = "paystack";
+        } catch (error) {
+            const message = error instanceof Error ? error.message : "unknown";
+            await sendOpsAlert({
+                event: "reconciliation.provider_balance.unavailable",
+                severity: "warning",
+                message: "Could not fetch Paystack provider balance for daily reconciliation.",
+                context: {
+                    dayId,
+                    error: message,
                 },
             });
         }
     }
+    if (typeof options?.bankAvailableBalanceKobo !== "undefined") {
+        bankBalance = String(options.bankAvailableBalanceKobo);
+    } else if (process.env.RECON_BANK_AVAILABLE_BALANCE_KOBO) {
+        bankBalance = process.env.RECON_BANK_AVAILABLE_BALANCE_KOBO;
+    }
 
-    return summary;
+    const summary = await runFinancialReconciliation({
+        limit: options?.limit ?? 200,
+        providerAvailableBalanceKobo: providerBalance,
+        bankAvailableBalanceKobo: bankBalance,
+        freezeThresholdKobo: options?.freezeThresholdKobo,
+    });
+    const dailyRunMetadata = {
+        dayId,
+        providerBalanceSource,
+        providerAvailableBalanceKobo: providerBalance ?? null,
+        bankAvailableBalanceKobo: bankBalance ?? null,
+        freezeThresholdKobo:
+            typeof options?.freezeThresholdKobo !== "undefined"
+                ? String(options.freezeThresholdKobo)
+                : null,
+        summary: JSON.parse(JSON.stringify(summary)) as Record<string, unknown>,
+    };
+
+    await db.adminAuditLog.create({
+        data: {
+            action: "system.reconciliation.daily.run",
+            targetType: "reconciliation",
+            targetId: dayId,
+            metadata: dailyRunMetadata as unknown as Prisma.InputJsonValue,
+        },
+    });
+
+    return {
+        ran: true,
+        dayId,
+        summary,
+        providerBalanceSource,
+    } satisfies DailyReconciliationResult;
 }

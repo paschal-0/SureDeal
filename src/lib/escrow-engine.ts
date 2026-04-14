@@ -40,6 +40,7 @@ import {
     initiateTransfer,
 } from "./payments";
 import { isPayoutExecutionFrozen, shouldRequirePayoutApproval } from "./payout-policy";
+import { RiskBlockedError, runRiskAssessment } from "./risk-engine";
 import { calculateFee, generateReference } from "./utils";
 
 const ESCROW_INVITE_EXPIRY_HOURS = 72;
@@ -902,6 +903,14 @@ export async function openDisputeAtomically(params: {
             },
         });
 
+        await tx.disputeParticipantState.createMany({
+            data: [
+                { disputeId: dispute.id, userId: escrow.buyerId, unreadCount: 0 },
+                { disputeId: dispute.id, userId: escrow.sellerId, unreadCount: 0 },
+            ],
+            skipDuplicates: true,
+        });
+
         await tx.disputeMessage.create({
             data: {
                 disputeId: dispute.id,
@@ -961,7 +970,15 @@ export async function openDisputeAtomically(params: {
  * Initiate payout to seller for a completed/released escrow.
  * Idempotent for existing pending/completed payout transactions.
  */
-export async function initiateEscrowPayout(escrowId: string) {
+export async function initiateEscrowPayout(
+    escrowId: string,
+    options?: {
+        initiatedById?: string;
+        ipAddress?: string;
+        userAgent?: string;
+        source?: string;
+    }
+) {
     const escrow = await db.escrow.findUnique({
         where: { id: escrowId },
         include: {
@@ -1018,6 +1035,24 @@ export async function initiateEscrowPayout(escrowId: string) {
     const payoutAmount = escrow.amount - escrow.fee;
     if (payoutAmount <= 0) {
         throw new Error("Invalid payout amount after fee deduction.");
+    }
+
+    const riskDecision = await runRiskAssessment({
+        event: "PAYOUT_INIT",
+        actorId: options?.initiatedById || escrow.buyerId,
+        subjectUserId: escrow.sellerId,
+        amountKobo: payoutAmount,
+        ipAddress: options?.ipAddress,
+        userAgent: options?.userAgent,
+        source: options?.source || "escrow_engine.payout",
+        resourceId: escrow.id,
+    });
+
+    if (riskDecision.action !== "ALLOW") {
+        throw new RiskBlockedError(
+            riskDecision,
+            "Payout initiation blocked by deterministic risk rules."
+        );
     }
 
     if (await isPayoutExecutionFrozen()) {
@@ -1662,6 +1697,129 @@ export async function updateDisputeStatusByAdmin(params: {
 }
 
 /**
+ * Reopen a resolved/closed dispute thread for additional investigation.
+ * This does not reverse financial side effects; it only re-opens case communication.
+ */
+export async function reopenDisputeByAdmin(params: {
+    disputeId: string;
+    adminId: string;
+    note: string;
+}) {
+    const note = params.note.trim();
+    if (note.length < 12) {
+        throw new Error("Reopen note must be at least 12 characters.");
+    }
+
+    const dispute = await db.dispute.findUnique({
+        where: { id: params.disputeId },
+        include: {
+            escrow: {
+                select: {
+                    id: true,
+                    title: true,
+                    buyerId: true,
+                    sellerId: true,
+                },
+            },
+        },
+    });
+
+    if (!dispute) {
+        throw new Error("Dispute not found.");
+    }
+
+    const reopenableStatuses: DisputeStatus[] = [
+        "RESOLVED_BUYER",
+        "RESOLVED_SELLER",
+        "CLOSED",
+    ];
+    if (!reopenableStatuses.includes(dispute.status)) {
+        throw new Error(`Dispute cannot be reopened from status ${dispute.status}.`);
+    }
+
+    const now = new Date();
+    const previousMetadata = jsonRecord(dispute.metadata);
+
+    const reopened = await db.$transaction(async (tx) => {
+        const updated = await tx.dispute.update({
+            where: { id: dispute.id },
+            data: {
+                status: "UNDER_REVIEW",
+                adminNotes: note,
+                lastAdminResponseAt: now,
+                resolvedAt: null,
+                metadata: {
+                    ...previousMetadata,
+                    reopenedAt: now.toISOString(),
+                    reopenedById: params.adminId,
+                    reopenedFromStatus: dispute.status,
+                } as Prisma.InputJsonValue,
+            },
+        });
+
+        await appendDisputeEventTx({
+            tx,
+            disputeId: dispute.id,
+            actorId: params.adminId,
+            eventType: "REOPENED",
+            title: "Dispute reopened",
+            detail: note,
+            metadata: {
+                previousStatus: dispute.status,
+                reopenedById: params.adminId,
+            } as Prisma.InputJsonValue,
+        });
+
+        await tx.disputeMessage.create({
+            data: {
+                disputeId: dispute.id,
+                authorId: params.adminId,
+                authorRole: "ADMIN",
+                message: note,
+                metadata: {
+                    kind: "reopen_note",
+                } as Prisma.InputJsonValue,
+            },
+        });
+
+        await tx.disputeParticipantState.createMany({
+            data: [
+                { disputeId: dispute.id, userId: dispute.escrow.buyerId, unreadCount: 0 },
+                { disputeId: dispute.id, userId: dispute.escrow.sellerId, unreadCount: 0 },
+            ],
+            skipDuplicates: true,
+        });
+
+        return updated;
+    });
+
+    await notifyUsers([
+        {
+            userId: dispute.escrow.buyerId,
+            type: "SYSTEM",
+            title: "Dispute reopened",
+            message: `Dispute on escrow "${dispute.escrow.title}" has been reopened for additional review.`,
+            link: `/dashboard/escrows/${dispute.escrow.id}`,
+            metadata: {
+                disputeId: dispute.id,
+            },
+        },
+        {
+            userId: dispute.escrow.sellerId,
+            type: "SYSTEM",
+            title: "Dispute reopened",
+            message: `Dispute on escrow "${dispute.escrow.title}" has been reopened for additional review.`,
+            link: `/dashboard/escrows/${dispute.escrow.id}`,
+            metadata: {
+                disputeId: dispute.id,
+            },
+        },
+    ]);
+
+    return reopened;
+}
+
+/**
  * Resolve a dispute as an admin and apply escrow/financial side effects.
  */
 export async function resolveDisputeByAdmin(params: {
@@ -1851,7 +2009,10 @@ export async function resolveDisputeByAdmin(params: {
 
     if (params.decision === "RESOLVED_SELLER") {
         try {
-            const payoutResult = await initiateEscrowPayout(dispute.escrowId);
+            const payoutResult = await initiateEscrowPayout(dispute.escrowId, {
+                initiatedById: params.adminId,
+                source: "dispute.resolve.seller",
+            });
             payoutInitiated = payoutResult.initiated;
         } catch (error) {
             // Dispute remains resolved; payout can be retried through settlement endpoint.

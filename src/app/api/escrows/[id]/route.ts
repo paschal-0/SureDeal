@@ -17,6 +17,7 @@ import {
 import { runIdempotentJson } from "@/lib/idempotency";
 import { consumeRateLimit, getRequestIp } from "@/lib/rate-limit";
 import { hasAdminPermission } from "@/lib/rbac";
+import { isRiskBlockedError } from "@/lib/risk-engine";
 import { EscrowStatus } from "@prisma/client";
 
 function maskBankAccount(accountNo?: string | null) {
@@ -154,6 +155,7 @@ export async function PATCH(
             execute: async () => {
                 let escrow;
                 let payoutInitiated = false;
+                let payoutRisk: Record<string, unknown> | null = null;
 
                 switch (action) {
                     case "mark_delivered":
@@ -162,11 +164,20 @@ export async function PATCH(
                     case "confirm_delivery":
                         escrow = await confirmDelivery(id, session.user.id);
                         try {
-                            const payoutResult = await initiateEscrowPayout(id);
+                            const payoutResult = await initiateEscrowPayout(id, {
+                                initiatedById: session.user.id,
+                                ipAddress: ip,
+                                userAgent: req.headers.get("user-agent") || undefined,
+                                source: "api.escrow.confirm_delivery",
+                            });
                             payoutInitiated = payoutResult.initiated;
                         } catch (payoutError) {
-                            // Don't fail delivery confirmation if payout starts later.
-                            console.error("Payout initiation warning:", payoutError);
+                            if (isRiskBlockedError(payoutError)) {
+                                payoutRisk = payoutError.payload;
+                            } else {
+                                // Don't fail delivery confirmation if payout starts later.
+                                console.error("Payout initiation warning:", payoutError);
+                            }
                         }
                         break;
                     case "cancel":
@@ -187,6 +198,7 @@ export async function PATCH(
                         message: "Escrow updated",
                         escrow,
                         payoutInitiated,
+                        payoutRisk,
                     },
                 };
             },

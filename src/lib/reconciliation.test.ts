@@ -155,8 +155,10 @@ describe("runFinancialReconciliation", () => {
       },
       controls: {
         providerAvailableBalanceKobo: null,
+        bankAvailableBalanceKobo: null,
         platformExpectedBalanceKobo: "30000",
         varianceKobo: null,
+        bankVarianceKobo: null,
         payoutFreezeActivated: false,
       },
       errors: [],
@@ -216,8 +218,10 @@ describe("runFinancialReconciliation", () => {
       },
       controls: {
         providerAvailableBalanceKobo: null,
+        bankAvailableBalanceKobo: null,
         platformExpectedBalanceKobo: "0",
         varianceKobo: null,
+        bankVarianceKobo: null,
         payoutFreezeActivated: false,
       },
       errors: [],

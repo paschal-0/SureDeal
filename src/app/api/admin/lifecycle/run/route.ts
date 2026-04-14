@@ -2,8 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { runEscrowLifecycleAutomation } from "@/lib/lifecycle";
 import { logger } from "@/lib/logger";
+import { runOperationalObservabilitySweep } from "@/lib/observability";
 import { sendOpsAlert } from "@/lib/ops-alert";
 import { consumeRateLimit, getRequestIp } from "@/lib/rate-limit";
+import { runDailyFinancialReconciliation } from "@/lib/reconciliation";
 import { writeAdminAuditLog } from "@/lib/audit-log";
 import { hasAdminPermission } from "@/lib/rbac";
 
@@ -82,12 +84,26 @@ export async function POST(req: NextRequest) {
     const disputeEscalationDays = Number.isFinite(rawEscalationDays)
       ? Math.min(Math.max(rawEscalationDays, 1), 30)
       : undefined;
+    const runDailyReconciliation =
+      typeof body?.runDailyReconciliation === "boolean"
+        ? body.runDailyReconciliation
+        : cronAuthorized;
 
     const summary = await runEscrowLifecycleAutomation(
       typeof disputeEscalationDays === "number"
         ? { limit, disputeEscalationDays }
         : { limit }
     );
+    const reconciliation =
+      runDailyReconciliation
+        ? await runDailyFinancialReconciliation({
+            limit: Math.max(limit, 100),
+          })
+        : null;
+    const observability = await runOperationalObservabilitySweep({
+      actorId,
+      source: "lifecycle",
+    });
 
     await writeAdminAuditLog({
       actorId,
@@ -100,6 +116,9 @@ export async function POST(req: NextRequest) {
         limit,
         disputeEscalationDays,
         cronAuthorized,
+        runDailyReconciliation,
+        reconciliation,
+        observability,
         summary,
       },
     });
@@ -108,6 +127,8 @@ export async function POST(req: NextRequest) {
       {
         message: "Lifecycle automation run completed",
         summary,
+        reconciliation,
+        observability,
       },
       { status: 200 }
     );

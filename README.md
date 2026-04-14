@@ -40,6 +40,8 @@ SureDeal is a trust-first escrow platform for buyer/seller transactions. Funds a
 ### Disputes and evidence
 - Dispute opening, workflow transitions, assignment, and resolution
 - Evidence upload/list/download with access controls
+- Signed evidence upload receipts and immutable timeline export (`/api/disputes/:id/evidence/export?format=json|pdf`)
+- Video evidence ingestion with frame-fingerprint side-by-side diff signals in dispute vision analysis
 - Escrow notes thread for buyer/seller/admin collaboration
 
 ### Admin IAM and governance
@@ -66,6 +68,7 @@ SureDeal is a trust-first escrow platform for buyer/seller transactions. Funds a
 ### Operations surfaces
 - Admin operations run endpoint: `POST /api/admin/lifecycle/run`
 - Admin reconciliation endpoint: `POST /api/admin/reconciliation/run`
+- Admin observability sweep endpoint: `POST /api/admin/operations/observability/run`
 - Launch readiness endpoint: `GET /api/admin/readiness/report`
 - Admin audit logs: `GET /api/admin/audit-logs`
 - Finance exceptions APIs:
@@ -109,7 +112,29 @@ cp .env.example .env
 - `RECONCILIATION_API_KEY`
 - `LIFECYCLE_API_KEY`
 - `READINESS_API_KEY`
+- `OBSERVABILITY_API_KEY`
 - `OPS_ALERT_WEBHOOK_URL`
+- `OPS_ALERT_FAILED_WEBHOOK_THRESHOLD`
+- `OPS_ALERT_STUCK_ESCROW_THRESHOLD`
+- `OPS_ALERT_DELAYED_PAYOUT_THRESHOLD`
+- `OPS_ALERT_SSE_ERROR_THRESHOLD`
+- `OPS_ALERT_SLA_BREACH_THRESHOLD`
+- `RECON_PROVIDER_AVAILABLE_BALANCE_KOBO`
+- `RECON_BANK_AVAILABLE_BALANCE_KOBO`
+- `EVIDENCE_RECEIPT_SIGNING_KEY`
+- `RISK_STEP_UP_THRESHOLD`
+- `RISK_MANUAL_REVIEW_THRESHOLD`
+- `RISK_TEMP_BLOCK_THRESHOLD`
+- `RISK_TEMP_BLOCK_RETRY_MINUTES`
+- `RISK_HIGH_AMOUNT_KOBO`
+- `RISK_VERY_HIGH_AMOUNT_KOBO`
+- `RISK_IP_CHANGE_THRESHOLD_1H`
+- `RISK_IP_CHANGE_THRESHOLD_24H`
+- `RISK_EVENT_VELOCITY_LIMIT_1H`
+- `RISK_DISPUTE_SPIKE_THRESHOLD_30D`
+- `RISK_UNUSUAL_HOURS_START`
+- `RISK_UNUSUAL_HOURS_END`
+- `RISK_LOCAL_TIMEZONE`
 - `UPSTASH_REDIS_REST_URL`
 - `UPSTASH_REDIS_REST_TOKEN`
 - `ENABLE_TEST_SEED_ROUTES`
@@ -174,11 +199,38 @@ npm run build
 npm run test:e2e
 ```
 
+## Security Gates
+Run the dependency vulnerability gate locally:
+```bash
+npm run security:audit
+```
+
+Optional local security scans:
+```bash
+# Semgrep (SAST)
+python -m pip install --upgrade semgrep
+semgrep scan --config p/owasp-top-ten --config p/nodejs --error src
+
+# Gitleaks (secret scanning)
+docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:latest detect --source=/repo --config=/repo/.gitleaks.toml --redact
+
+# OWASP ZAP baseline (DAST) against local app
+npm run build
+npm run start -- --hostname 0.0.0.0 --port 3000
+docker run --rm --network=host -v "$PWD:/zap/wrk/:rw" ghcr.io/zaproxy/zaproxy:stable zap-baseline.py -t "http://127.0.0.1:3000" -r zap-report.html -w zap-report.md -J zap-report.json -m 5
+```
+
 CI runs:
 - Lint
 - Unit/API tests
 - Build
 - Playwright E2E with PostgreSQL service + `prisma migrate deploy`
+- Security workflow (`.github/workflows/security.yml`):
+  - Dependency CVE audit (`npm audit`)
+  - SAST (`Semgrep`, OWASP Top 10 + Node.js rules)
+  - Secret scanning (`Gitleaks`)
+  - DAST (`OWASP ZAP` baseline against local app build)
+- Code scanning workflow (`.github/workflows/codeql.yml`)
 
 ## Operations and References
 - Architecture: [`docs/architecture.md`](docs/architecture.md)

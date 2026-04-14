@@ -27,7 +27,9 @@
     "test:coverage": "vitest run --coverage",
     "test:e2e": "playwright test",
     "test:e2e:auth": "cross-env RUN_AUTH_E2E=1 DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/suredeal?schema=public E2E_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/suredeal?schema=public npm run test:e2e",
-    "test:e2e:auth:local": "npm run db:up:e2e && npm run db:prepare:e2e && npm run test:e2e:auth"
+    "test:e2e:auth:local": "npm run db:up:e2e && npm run db:prepare:e2e && npm run test:e2e:auth",
+    "security:audit": "npm audit --omit=dev --audit-level=high",
+    "security:audit:full": "npm audit --audit-level=high"
   },
   "dependencies": {
     "@auth/prisma-adapter": "^2.11.1",

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { issuePasswordResetToken } from "@/lib/auth-tokens";
@@ -42,9 +42,19 @@ describe("POST /api/auth/forgot-password", () => {
   const mockedDb = vi.mocked(db, true);
   const mockedIssuePasswordResetToken = vi.mocked(issuePasswordResetToken);
   const mockedSendEmail = vi.mocked(sendEmail);
+  const originalAppBaseUrl = process.env.APP_BASE_URL;
+  const originalPublicAppUrl = process.env.NEXT_PUBLIC_APP_URL;
+  const originalNextAuthUrl = process.env.NEXTAUTH_URL;
 
   beforeEach(() => {
     vi.clearAllMocks();
+    process.env.APP_BASE_URL = "http://localhost:3000";
+  });
+
+  afterEach(() => {
+    process.env.APP_BASE_URL = originalAppBaseUrl;
+    process.env.NEXT_PUBLIC_APP_URL = originalPublicAppUrl;
+    process.env.NEXTAUTH_URL = originalNextAuthUrl;
   });
 
   it("returns 400 for invalid payload", async () => {
@@ -78,5 +88,26 @@ describe("POST /api/auth/forgot-password", () => {
     expect(response.status).toBe(200);
     expect(mockedIssuePasswordResetToken).toHaveBeenCalledWith("user@example.com");
     expect(mockedSendEmail).toHaveBeenCalled();
+  });
+
+  it("skips email dispatch when reset base URL is not configured", async () => {
+    delete process.env.APP_BASE_URL;
+    delete process.env.NEXT_PUBLIC_APP_URL;
+    delete process.env.NEXTAUTH_URL;
+    mockedDb.user.findUnique.mockResolvedValue({
+      id: "user_1",
+      email: "user@example.com",
+    } as never);
+    mockedIssuePasswordResetToken.mockResolvedValue({
+      token: "token_123",
+      expires: new Date(),
+    } as never);
+
+    const response = await POST(makeRequest({ email: "user@example.com" }));
+    const payload = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(payload.message).toContain("If an account exists");
+    expect(mockedSendEmail).not.toHaveBeenCalled();
   });
 });

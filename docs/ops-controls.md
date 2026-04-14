@@ -179,3 +179,108 @@ curl -X POST "https://<host>/api/admin/disputes/vision/run" \
 - Operational check:
   - Confirm `admin.dispute.vision.run` or `system.dispute.vision.run` in audit logs.
   - Confirm dispute events include `Vision analysis updated`.
+
+### Daily reconciliation automation
+- Daily reconciliation now supports live provider-balance matching (Paystack `GET /balance`) and auto-freeze on variance breaches.
+- Trigger path:
+  - Recommended: scheduled call to lifecycle runner (`POST /api/admin/lifecycle/run` with `x-lifecycle-key`).
+  - Lifecycle now runs guarded daily reconciliation once per UTC day by default for cron-authenticated calls.
+- Optional manual override:
+  - set `runDailyReconciliation: true` in lifecycle request body for admin-triggered runs.
+- New optional env:
+  - `RECON_PROVIDER_AVAILABLE_BALANCE_KOBO`
+    - fallback balance when live provider balance cannot be fetched.
+  - `RECON_BANK_AVAILABLE_BALANCE_KOBO`
+    - optional bank-side available balance snapshot for second-source variance checks.
+
+### Evidence integrity controls
+- Every dispute/stage evidence upload now issues a signed receipt:
+  - audit action: `evidence.receipt.issued`
+  - target: `evidence_receipt`
+  - metadata includes canonical payload hash + signature.
+- Stricter metadata integrity checks on upload:
+  - video uploads require `capturedAt`
+  - future timestamps beyond clock-skew tolerance are rejected
+  - captureContext shape/geo validation is enforced.
+- Immutable export endpoint:
+  - `GET /api/disputes/:id/evidence/export?format=json`
+  - `GET /api/disputes/:id/evidence/export?format=pdf`
+  - Includes hash-chained timeline and receipt references.
+
+### Observability sweeps and alerts
+- Automated observability sweep runs from lifecycle/reconciliation runners and can be triggered manually:
+  - `POST /api/admin/operations/observability/run`
+- Alerts are emitted (with cooldown) for:
+  - failed webhook spikes
+  - stuck escrow spikes
+  - delayed payout spikes
+  - SSE stream instability spikes
+  - dispute SLA breach spikes
+- New optional env thresholds:
+  - `OPS_ALERT_FAILED_WEBHOOK_THRESHOLD`
+  - `OPS_ALERT_STUCK_ESCROW_THRESHOLD`
+  - `OPS_ALERT_DELAYED_PAYOUT_THRESHOLD`
+  - `OPS_ALERT_SSE_ERROR_THRESHOLD`
+  - `OPS_ALERT_SLA_BREACH_THRESHOLD`
+  - `OBSERVABILITY_API_KEY` (cron/system auth for observability endpoint)
+
+## 11. Fraud/Risk Rules Engine (Deterministic, Non-AI)
+- Scope:
+  - Rules execute before sensitive actions:
+    - `ESCROW_CREATE`
+    - `FUNDING_INIT`
+    - `PAYOUT_INIT`
+    - `LOGIN_ATTEMPT`
+- Signal families:
+  - IP/device anomalies and rapid IP churn (`1h` and `24h` windows)
+  - Account age vs amount mismatch
+  - Dispute frequency spikes (30d)
+  - Event velocity spikes (same sensitive action in `1h`)
+  - Unusual local timing for login/funding/payout
+- Decision model:
+  - Every rule adds deterministic points.
+  - Total score maps to:
+    - `ALLOW`
+    - `REQUIRE_STEP_UP` (OTP + KYC refresh + liveness required)
+    - `MANUAL_REVIEW_HOLD`
+    - `TEMPORARY_BLOCK`
+- Explainability + audit:
+  - System writes `system.risk.decision` with triggered rules, points, score, and action.
+  - Blocking outcomes also emit:
+    - `system.risk.step_up.required`
+    - `system.risk.manual_review.hold`
+    - `system.risk.temporary_block`
+
+### Risk Engine Environment Controls
+- `RISK_STEP_UP_THRESHOLD`
+- `RISK_MANUAL_REVIEW_THRESHOLD`
+- `RISK_TEMP_BLOCK_THRESHOLD`
+- `RISK_TEMP_BLOCK_RETRY_MINUTES`
+- `RISK_HIGH_AMOUNT_KOBO`
+- `RISK_VERY_HIGH_AMOUNT_KOBO`
+- `RISK_IP_CHANGE_THRESHOLD_1H`
+- `RISK_IP_CHANGE_THRESHOLD_24H`
+- `RISK_EVENT_VELOCITY_LIMIT_1H`
+- `RISK_DISPUTE_SPIKE_THRESHOLD_30D`
+- `RISK_UNUSUAL_HOURS_START`
+- `RISK_UNUSUAL_HOURS_END`
+- `RISK_LOCAL_TIMEZONE`
+
+## 12. Application Security Scanning Controls
+- CI security workflow:
+  - `.github/workflows/security.yml` runs on push/PR/daily schedule.
+  - Enforced checks:
+    - dependency CVE audit (`npm audit --omit=dev --audit-level=high`)
+    - Semgrep SAST (`p/owasp-top-ten`, `p/nodejs`)
+    - Gitleaks secret scanning
+    - OWASP ZAP baseline DAST against a locally built app
+- Code scanning workflow:
+  - `.github/workflows/codeql.yml` runs GitHub CodeQL analysis for JavaScript/TypeScript.
+- Local runner parity:
+  - `npm run security:audit` for dependency gate.
+  - Optional local Semgrep/Gitleaks/ZAP commands are documented in [`README.md`](/c:/Users/LENOVO/Documents/SureDeal/README.md).
+- Secret scan false-positive policy:
+  - `.gitleaks.toml` only allowlists explicit placeholder/test values.
+  - Real production keys/tokens must never be committed to source control.
+- DAST output handling:
+  - ZAP reports (`html`, `md`, `json`) are uploaded as workflow artifacts for review and remediation tracking.

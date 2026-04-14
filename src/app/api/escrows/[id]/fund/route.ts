@@ -8,6 +8,11 @@ import { db } from "@/lib/db";
 import { runIdempotentJson } from "@/lib/idempotency";
 import { initializePayment } from "@/lib/payments";
 import { consumeRateLimit, getRequestIp } from "@/lib/rate-limit";
+import {
+    buildRiskBlockedResponse,
+    getRiskDecisionHttpStatus,
+    runRiskAssessment,
+} from "@/lib/risk-engine";
 
 export async function POST(
     req: NextRequest,
@@ -66,6 +71,26 @@ export async function POST(
                     return {
                         status: 400,
                         body: { error: "Escrow is not awaiting payment" },
+                    };
+                }
+
+                const riskDecision = await runRiskAssessment({
+                    event: "FUNDING_INIT",
+                    actorId: session.user.id,
+                    amountKobo: escrow.amount,
+                    ipAddress: ip,
+                    userAgent: req.headers.get("user-agent") || undefined,
+                    source: "api.escrow.fund",
+                    resourceId: escrow.id,
+                });
+
+                if (riskDecision.action !== "ALLOW") {
+                    return {
+                        status: getRiskDecisionHttpStatus(riskDecision.action),
+                        body: buildRiskBlockedResponse(
+                            riskDecision,
+                            "Funding initialization blocked by risk controls."
+                        ),
                     };
                 }
 

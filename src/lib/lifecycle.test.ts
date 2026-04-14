@@ -138,7 +138,13 @@ describe("runEscrowLifecycleAutomation", () => {
       "buyer_1",
       "Auto-release: inspection period elapsed"
     );
-    expect(mockedInitiateEscrowPayout).toHaveBeenCalledWith("esc_due");
+    expect(mockedInitiateEscrowPayout).toHaveBeenCalledWith(
+      "esc_due",
+      expect.objectContaining({
+        initiatedById: "buyer_1",
+        source: "system.lifecycle.auto_release",
+      })
+    );
     expect(result.autoReleased.transitionedToCompleted).toBe(1);
     expect(result.autoReleased.payoutInitiated).toBe(1);
   });

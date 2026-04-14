@@ -96,11 +96,24 @@ export async function getCurrentKycSessionForUser(userId: string) {
 }
 
 export function verifyKycWebhookSignature(body: string, signature: string | null) {
-  const secret = process.env.KYC_WEBHOOK_SECRET;
-  if (!secret) return true;
+  const secret = process.env.KYC_WEBHOOK_SECRET?.trim();
+  const allowInsecureWebhook =
+    process.env.ALLOW_INSECURE_KYC_WEBHOOKS === "1" && process.env.NODE_ENV !== "production";
+  if (!secret) return allowInsecureWebhook;
   if (!signature) return false;
+
+  const normalizedSignature = signature.replace(/^sha256=/i, "").trim();
+  if (!/^[a-fA-F0-9]{64}$/.test(normalizedSignature)) {
+    return false;
+  }
+
   const digest = crypto.createHmac("sha256", secret).update(body).digest("hex");
-  return crypto.timingSafeEqual(Buffer.from(digest), Buffer.from(signature));
+  const digestBuffer = Buffer.from(digest, "hex");
+  const signatureBuffer = Buffer.from(normalizedSignature, "hex");
+  if (digestBuffer.length !== signatureBuffer.length) {
+    return false;
+  }
+  return crypto.timingSafeEqual(digestBuffer, signatureBuffer);
 }
 
 export function normalizeKycWebhookPayload(raw: Record<string, unknown>) {

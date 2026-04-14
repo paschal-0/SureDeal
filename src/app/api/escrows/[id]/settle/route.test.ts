@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { initiateEscrowPayout } from "@/lib/escrow-engine";
 import { runIdempotentJson } from "@/lib/idempotency";
 import { consumeRateLimit } from "@/lib/rate-limit";
+import { RiskBlockedError } from "@/lib/risk-engine";
 import { POST } from "./route";
 
 vi.mock("@/lib/auth", () => ({
@@ -139,7 +140,13 @@ describe("POST /api/escrows/[id]/settle", () => {
 
     expect(response.status).toBe(200);
     expect(payload.message).toBe("Payout initiated");
-    expect(mockedInitiateEscrowPayout).toHaveBeenCalledWith("esc_1");
+    expect(mockedInitiateEscrowPayout).toHaveBeenCalledWith(
+      "esc_1",
+      expect.objectContaining({
+        initiatedById: "buyer_1",
+        source: "api.escrow.settle",
+      })
+    );
     expect(mockedRunIdempotentJson).toHaveBeenCalledWith(
       expect.objectContaining({
         key: "settle-op-1234",
@@ -163,5 +170,34 @@ describe("POST /api/escrows/[id]/settle", () => {
 
     expect(response.status).toBe(400);
     expect(payload.error).toBe("Payout unavailable");
+  });
+
+  it("returns risk payload when payout is blocked by risk controls", async () => {
+    mockedAuth.mockResolvedValue({ user: { id: "buyer_1", role: "BUYER" } } as never);
+    mockedDb.escrow.findUnique.mockResolvedValue({
+      id: "esc_1",
+      buyerId: "buyer_1",
+    } as never);
+    mockedInitiateEscrowPayout.mockRejectedValue(
+      new RiskBlockedError({
+        action: "MANUAL_REVIEW_HOLD",
+        event: "PAYOUT_INIT",
+        score: 67,
+        summary: "manual hold",
+        actorId: "buyer_1",
+        subjectUserId: "seller_1",
+        ipAddress: "127.0.0.1",
+        evaluatedAt: new Date().toISOString(),
+        triggeredRules: [{ ruleId: "velocity.event_spike_1h", points: 14, reason: "spike" }],
+      })
+    );
+
+    const response = await POST(makeRequest(), {
+      params: Promise.resolve({ id: "esc_1" }),
+    });
+    const payload = await response.json();
+
+    expect(response.status).toBe(423);
+    expect(payload.code).toBe("RISK_MANUAL_REVIEW_HOLD");
   });
 });

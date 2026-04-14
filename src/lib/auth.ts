@@ -10,6 +10,7 @@ import bcrypt from "bcryptjs";
 import { db } from "./db";
 import { consumeRateLimit } from "./rate-limit";
 import { hasAdminRole } from "./rbac";
+import { runRiskAssessment } from "./risk-engine";
 
 const LOGIN_ATTEMPT_LIMIT = 10;
 const LOGIN_ATTEMPT_WINDOW_MS = 15 * 60 * 1000;
@@ -78,6 +79,17 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
                 }
 
                 if ((user.accountState ?? AccountState.ACTIVE) !== AccountState.ACTIVE) {
+                    return null;
+                }
+
+                const riskDecision = await runRiskAssessment({
+                    event: "LOGIN_ATTEMPT",
+                    actorId: user.id,
+                    ipAddress: ip,
+                    userAgent: request?.headers?.get("user-agent") || undefined,
+                    source: "auth.credentials.authorize",
+                });
+                if (riskDecision.action !== "ALLOW") {
                     return null;
                 }
 

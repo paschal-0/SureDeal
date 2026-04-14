@@ -17,6 +17,11 @@ import { isKycVerified } from "@/lib/kyc";
 import { sendEmail } from "@/lib/mailer";
 import { consumeRateLimit, getRequestIp } from "@/lib/rate-limit";
 import { hasAdminPermission } from "@/lib/rbac";
+import {
+    buildRiskBlockedResponse,
+    getRiskDecisionHttpStatus,
+    runRiskAssessment,
+} from "@/lib/risk-engine";
 import { createEscrowSchema } from "@/lib/validations";
 import { EscrowStatus } from "@prisma/client";
 import { formatCurrency } from "@/lib/utils";
@@ -147,6 +152,26 @@ export async function POST(req: NextRequest) {
                 buyerId: session.user.id,
             },
             execute: async () => {
+                const riskDecision = await runRiskAssessment({
+                    event: "ESCROW_CREATE",
+                    actorId: session.user.id,
+                    amountKobo: BigInt(Math.round(validated.amount * 100)),
+                    ipAddress: ip,
+                    userAgent: req.headers.get("user-agent") || undefined,
+                    source: "api.escrow.create",
+                    resourceId: counterpartyEmail,
+                });
+
+                if (riskDecision.action !== "ALLOW") {
+                    return {
+                        status: getRiskDecisionHttpStatus(riskDecision.action),
+                        body: buildRiskBlockedResponse(
+                            riskDecision,
+                            "Escrow creation blocked by risk controls."
+                        ),
+                    };
+                }
+
                 const result = await createEscrowOrInvite({
                     title: validated.title,
                     description: validated.description,

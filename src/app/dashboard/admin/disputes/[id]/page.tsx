@@ -19,6 +19,7 @@ import {
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { getDisputePlaybook } from "@/lib/dispute-policy";
+import { getDisputeThreadState } from "@/lib/dispute-thread";
 import { hasAdminPermission } from "@/lib/rbac";
 import { formatCurrency } from "@/lib/utils";
 import { AdminDisputeWorkbenchActions } from "./workbench-actions-client";
@@ -160,6 +161,12 @@ export default async function AdminDisputeDetailWorkbenchPage({
   });
 
   if (!dispute) redirect("/dashboard/admin/disputes");
+
+  const threadState = await getDisputeThreadState({
+    disputeId: dispute.id,
+    viewerId: session.user.id,
+    viewerRole: session.user.role,
+  });
 
   const [sellerCompletedDeals, auditLogs] = await Promise.all([
     db.escrow.count({
@@ -352,9 +359,12 @@ export default async function AdminDisputeDetailWorkbenchPage({
               <button type="button" className="rounded-full bg-[#E7E9E2] dark:bg-[#171F3D] px-4 py-2 text-sm font-bold text-[#444935] dark:text-[#9EA8CC]">
                 Filter All
               </button>
-              <button type="button" className="rounded-full bg-[#E7E9E2] dark:bg-[#171F3D] px-4 py-2 text-sm font-bold text-[#444935] dark:text-[#9EA8CC]">
+              <Link
+                href={`/api/disputes/${dispute.id}/evidence/export?format=pdf`}
+                className="rounded-full bg-[#E7E9E2] dark:bg-[#171F3D] px-4 py-2 text-sm font-bold text-[#444935] dark:text-[#9EA8CC]"
+              >
                 Export PDF
-              </button>
+              </Link>
             </div>
           </header>
 
@@ -426,35 +436,67 @@ export default async function AdminDisputeDetailWorkbenchPage({
                 </div>
               ) : (
                 <div className="grid gap-4 md:grid-cols-2">
-                  {dispute.evidence.map((evidence) => (
-                    <a
-                      key={evidence.id}
-                      href={`/api/disputes/${dispute.id}/evidence/${evidence.id}/download`}
-                      className="flex items-center gap-4 rounded-3xl bg-white dark:bg-[#111A42] p-4 shadow-[0_40px_60px_-20px_rgba(25,28,24,0.04)] transition-transform hover:-translate-y-0.5"
-                    >
-                      <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#F2F4ED] dark:bg-[#0B1227] text-[#006C52]">
-                        <FileText className="h-4 w-4" />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-bold">{evidence.fileName}</p>
-                        <p className="font-mono text-[10px] text-[#747963] dark:text-[#8B97B5]">
-                          {evidence.fileType.toUpperCase()} / {formatTimelineStamp(evidence.createdAt)}
-                        </p>
-                        {evidence.visionAnalysis ? (
-                          <p className="mt-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-[#4F6600]">
-                            CV {evidence.visionAnalysis.status} / Dmg{" "}
-                            {evidence.visionAnalysis.damageScore ?? 0} / Tamper{" "}
-                            {evidence.visionAnalysis.tamperScore ?? 0}
+                  {dispute.evidence.map((evidence) => {
+                    const findings =
+                      evidence.visionAnalysis?.findings &&
+                      typeof evidence.visionAnalysis.findings === "object" &&
+                      !Array.isArray(evidence.visionAnalysis.findings)
+                        ? (evidence.visionAnalysis.findings as Record<string, unknown>)
+                        : null;
+                    const comparison =
+                      findings &&
+                      typeof findings.comparison === "object" &&
+                      findings.comparison &&
+                      !Array.isArray(findings.comparison)
+                        ? (findings.comparison as Record<string, unknown>)
+                        : null;
+                    const sideBySide =
+                      comparison?.sideBySideDiffs && Array.isArray(comparison.sideBySideDiffs)
+                        ? (comparison.sideBySideDiffs as Array<Record<string, unknown>>)
+                        : [];
+                    const topDiff =
+                      sideBySide.length > 0 &&
+                      typeof sideBySide[0].differenceScore === "number"
+                        ? Number(sideBySide[0].differenceScore)
+                        : null;
+
+                    return (
+                      <a
+                        key={evidence.id}
+                        href={`/api/disputes/${dispute.id}/evidence/${evidence.id}/download`}
+                        className="flex items-center gap-4 rounded-3xl bg-white dark:bg-[#111A42] p-4 shadow-[0_40px_60px_-20px_rgba(25,28,24,0.04)] transition-transform hover:-translate-y-0.5"
+                      >
+                        <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#F2F4ED] dark:bg-[#0B1227] text-[#006C52]">
+                          <FileText className="h-4 w-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-bold">{evidence.fileName}</p>
+                          <p className="font-mono text-[10px] text-[#747963] dark:text-[#8B97B5]">
+                            {evidence.fileType.toUpperCase()} / {formatTimelineStamp(evidence.createdAt)}
                           </p>
-                        ) : (
-                          <p className="mt-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-[#747963] dark:text-[#8B97B5]">
-                            CV pending
-                          </p>
-                        )}
-                      </div>
-                      <Download className="ml-auto h-4 w-4 text-[#747963] dark:text-[#8B97B5]" />
-                    </a>
-                  ))}
+                          {evidence.visionAnalysis ? (
+                            <>
+                              <p className="mt-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-[#4F6600]">
+                                CV {evidence.visionAnalysis.status} / Dmg{" "}
+                                {evidence.visionAnalysis.damageScore ?? 0} / Tamper{" "}
+                                {evidence.visionAnalysis.tamperScore ?? 0}
+                              </p>
+                              {topDiff !== null ? (
+                                <p className="mt-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-[#93000A]">
+                                  Side-by-side diff {topDiff}%
+                                </p>
+                              ) : null}
+                            </>
+                          ) : (
+                            <p className="mt-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-[#747963] dark:text-[#8B97B5]">
+                              CV pending
+                            </p>
+                          )}
+                        </div>
+                        <Download className="ml-auto h-4 w-4 text-[#747963] dark:text-[#8B97B5]" />
+                      </a>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -531,28 +573,16 @@ export default async function AdminDisputeDetailWorkbenchPage({
             ))}
           </div>
 
-          <div className="mt-10">
-            <DisputeThreadClient
-              disputeId={dispute.id}
-              currentUserId={session.user.id}
-              canPost={true}
-              messages={dispute.messages.map((item) => ({
-                id: item.id,
-                message: item.message,
-                authorRole: item.authorRole,
-                createdAt: item.createdAt,
-                author: item.author,
-              }))}
-              events={dispute.events.map((item) => ({
-                id: item.id,
-                eventType: item.eventType,
-                title: item.title,
-                detail: item.detail,
-                createdAt: item.createdAt,
-                actor: item.actor,
-              }))}
-            />
-          </div>
+          {threadState ? (
+            <div className="mt-10">
+              <DisputeThreadClient
+                disputeId={dispute.id}
+                currentUserId={session.user.id}
+                viewerIsAdmin
+                initialThread={threadState}
+              />
+            </div>
+          ) : null}
         </section>
 
         <aside className="hidden w-96 flex-col gap-8 overflow-y-auto bg-white dark:bg-[#111A42] p-8 shadow-[-20px_0_40px_rgba(0,0,0,0.02)] xl:flex">

@@ -52,6 +52,20 @@ vi.mock("./rate-limit", () => ({
   })),
 }));
 
+vi.mock("./risk-engine", () => ({
+  runRiskAssessment: vi.fn(async () => ({
+    action: "ALLOW",
+    event: "LOGIN_ATTEMPT",
+    score: 0,
+    summary: "allow",
+    actorId: "user_1",
+    subjectUserId: "user_1",
+    ipAddress: "127.0.0.1",
+    evaluatedAt: new Date().toISOString(),
+    triggeredRules: [],
+  })),
+}));
+
 type AuthConfig = {
   providers: Array<{ authorize: (credentials: unknown, req?: Request) => Promise<unknown> }>;
   callbacks: {
@@ -66,6 +80,7 @@ type AuthConfig = {
 let bcryptModule: typeof import("bcryptjs");
 let dbModule: typeof import("./db");
 let rateLimitModule: typeof import("./rate-limit");
+let riskModule: typeof import("./risk-engine");
 
 function getAuthConfig(): AuthConfig {
   if (!mockedNextAuthConfigStore.config) {
@@ -82,6 +97,7 @@ describe("auth configuration", () => {
     bcryptModule = await import("bcryptjs");
     dbModule = await import("./db");
     rateLimitModule = await import("./rate-limit");
+    riskModule = await import("./risk-engine");
   });
 
   beforeEach(() => {
@@ -94,6 +110,17 @@ describe("auth configuration", () => {
       remaining: 9,
       retryAfterMs: 1_000,
       source: "memory",
+    } as never);
+    vi.mocked(riskModule.runRiskAssessment).mockResolvedValue({
+      action: "ALLOW",
+      event: "LOGIN_ATTEMPT",
+      score: 0,
+      summary: "allow",
+      actorId: "user_1",
+      subjectUserId: "user_1",
+      ipAddress: "127.0.0.1",
+      evaluatedAt: new Date().toISOString(),
+      triggeredRules: [],
     } as never);
     vi.mocked(dbModule.db.user.update).mockResolvedValue({} as never);
   });
@@ -255,6 +282,39 @@ describe("auth configuration", () => {
       accountState: "SUSPENDED",
     } as never);
     vi.mocked(bcryptModule.default.compare).mockResolvedValue(true as never);
+
+    const authorize = getAuthConfig().providers[0].authorize;
+    const result = await authorize(
+      { email: "user@example.com", password: "StrongPass1" },
+      new Request("http://localhost")
+    );
+
+    expect(result).toBeNull();
+    expect(dbModule.db.user.update).not.toHaveBeenCalled();
+  });
+
+  it("rejects login when risk engine requires step-up", async () => {
+    vi.mocked(dbModule.db.user.findUnique).mockResolvedValue({
+      id: "user_1",
+      email: "user@example.com",
+      name: "User One",
+      role: "BUYER",
+      password: "hashed",
+      emailVerified: new Date(),
+      accountState: "ACTIVE",
+    } as never);
+    vi.mocked(bcryptModule.default.compare).mockResolvedValue(true as never);
+    vi.mocked(riskModule.runRiskAssessment).mockResolvedValue({
+      action: "REQUIRE_STEP_UP",
+      event: "LOGIN_ATTEMPT",
+      score: 45,
+      summary: "step-up",
+      actorId: "user_1",
+      subjectUserId: "user_1",
+      ipAddress: "127.0.0.1",
+      evaluatedAt: new Date().toISOString(),
+      triggeredRules: [{ ruleId: "device.new_fingerprint", points: 8, reason: "new device" }],
+    } as never);
 
     const authorize = getAuthConfig().providers[0].authorize;
     const result = await authorize(

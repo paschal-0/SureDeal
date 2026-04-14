@@ -1,0 +1,17 @@
+title = "SureDeal Gitleaks Config"
+
+[allowlist]
+description = "Allow known non-production placeholders in examples and tests."
+paths = [
+  '''^\.env\.example$''',
+  '''^README\.md$''',
+  '''^playwright\.config\.ts$''',
+  '''^src/.+\.test\.ts$'''
+]
+regexes = [
+  '''sk_test_[A-Za-z0-9_]+''',
+  '''pk_test_[A-Za-z0-9_]+''',
+  '''ci-nextauth-secret''',
+  '''e2e-secret''',
+  '''test-secret'''
+]

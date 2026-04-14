@@ -32,17 +32,25 @@ export async function POST(req: NextRequest) {
 
     if (user) {
       const issued = await issuePasswordResetToken(email);
-      const requestOrigin = (() => {
-        try {
-          return new URL(req.url).origin;
-        } catch {
-          return "http://localhost:3000";
-        }
-      })();
       const appUrl =
+        process.env.APP_BASE_URL ||
         process.env.NEXT_PUBLIC_APP_URL ||
-        process.env.NEXTAUTH_URL ||
-        requestOrigin;
+        process.env.NEXTAUTH_URL;
+
+      // Avoid host-header derived reset links in production environments.
+      if (!appUrl) {
+        logger.error("Password reset base URL is not configured; reset email skipped", {
+          userId: user.id,
+        });
+        return NextResponse.json(
+          {
+            message:
+              "If an account exists for that email, a password reset link has been sent.",
+          },
+          { status: 200 }
+        );
+      }
+
       const resetLink = `${appUrl}/auth/reset-password?email=${encodeURIComponent(
         email
       )}&token=${issued.token}`;

@@ -13,9 +13,13 @@ import {
 } from "@/lib/dispute-policy";
 import {
   isAllowedEvidenceMimeType,
-  MAX_EVIDENCE_FILE_SIZE_BYTES,
+  maxEvidenceFileSizeForMimeType,
   MAX_STAGE_EVIDENCE_FILES_PER_ESCROW,
 } from "@/lib/evidence-config";
+import {
+  issueEvidenceUploadReceipt,
+  validateEvidenceMetadataIntegrity,
+} from "@/lib/evidence-integrity";
 import { uploadEvidenceFile } from "@/lib/evidence-storage";
 import { logger } from "@/lib/logger";
 import { hasAdminPermission } from "@/lib/rbac";
@@ -180,16 +184,17 @@ export async function POST(
       return NextResponse.json(
         {
           error:
-            "Unsupported file type. Allowed: PDF, JPG, PNG, WEBP, plain text.",
+            "Unsupported file type. Allowed: PDF, JPG, PNG, WEBP, MP4, WEBM, MOV, plain text.",
         },
         { status: 400 }
       );
     }
-    if (file.size <= 0 || file.size > MAX_EVIDENCE_FILE_SIZE_BYTES) {
+    const maxFileSizeBytes = maxEvidenceFileSizeForMimeType(file.type);
+    if (file.size <= 0 || file.size > maxFileSizeBytes) {
       return NextResponse.json(
         {
           error: `File size must be between 1 byte and ${Math.round(
-            MAX_EVIDENCE_FILE_SIZE_BYTES / (1024 * 1024)
+            maxFileSizeBytes / (1024 * 1024)
           )}MB.`,
         },
         { status: 400 }
@@ -232,6 +237,18 @@ export async function POST(
         );
       }
     }
+    const metadataIntegrity = validateEvidenceMetadataIntegrity({
+      fileType: file.type,
+      captureStage,
+      capturedAt: capturedAtCandidate,
+      captureContext,
+    });
+    if (!metadataIntegrity.ok) {
+      return NextResponse.json(
+        { error: metadataIntegrity.error || "Evidence metadata integrity validation failed." },
+        { status: 400 }
+      );
+    }
 
     const allowedEvidenceTypes = Array.from(
       new Set([...getDisputeEvidenceTypeCodes(), ...getAllowedEvidenceTypeCodes()])
@@ -273,6 +290,20 @@ export async function POST(
         uploadedBy: { select: { id: true, name: true, email: true } },
       },
     });
+    const receipt = await issueEvidenceUploadReceipt({
+      type: "ESCROW_STAGE_EVIDENCE",
+      targetRecordId: evidence.id,
+      escrowId: escrow.id,
+      uploadedById: session.user.id,
+      fileName: evidence.fileName,
+      fileType: evidence.fileType,
+      fileSize: file.size,
+      fileHash,
+      captureStage,
+      capturedAt: capturedAtCandidate || undefined,
+      captureContext,
+      requestId: req.headers.get("x-request-id"),
+    });
 
     // Stage evidence changes dispute comparators; re-queue open disputes for fresh synthesis.
     const requeued = await requeueEscrowVisionAnalyses(escrow.id);
@@ -284,6 +315,8 @@ export async function POST(
       {
         message: "Escrow stage evidence uploaded",
         evidence,
+        receipt,
+        metadataWarnings: metadataIntegrity.warnings,
       },
       { status: 201 }
     );

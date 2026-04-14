@@ -18,13 +18,14 @@ export default defineConfig({
     screenshot: "only-on-failure",
   },
   webServer: {
-    command: `npm run dev -- --port ${PORT}`,
+    command: `npm run build && npx next start --port ${PORT}`,
     url: baseURL,
     reuseExistingServer: !process.env.CI,
-    timeout: 300000,
+    timeout: 600000,
     env: {
       ...process.env,
       NEXTAUTH_URL: baseURL,
+      AUTH_TRUST_HOST: "true",
       NEXTAUTH_SECRET:
         process.env.NEXTAUTH_SECRET || process.env.AUTH_SECRET || "e2e-secret",
       AUTH_SECRET:

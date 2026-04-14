@@ -1,13 +1,15 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2, PackageOpen, Upload } from "lucide-react";
 import {
   DISPUTE_EVIDENCE_TYPE_OPTIONS,
   EVIDENCE_CAPTURE_STAGE_OPTIONS,
 } from "@/lib/dispute-evidence";
-import { MAX_EVIDENCE_FILE_SIZE_BYTES } from "@/lib/evidence-config";
+import {
+  maxEvidenceFileSizeForMimeType,
+} from "@/lib/evidence-config";
 
 interface StageEvidenceUploaderProps {
   escrowId: string;
@@ -24,18 +26,14 @@ export function StageEvidenceUploader({ escrowId }: StageEvidenceUploaderProps) 
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
 
-  const maxMb = useMemo(
-    () => Math.round(MAX_EVIDENCE_FILE_SIZE_BYTES / (1024 * 1024)),
-    []
-  );
-
   const upload = async () => {
     if (!file) {
       setError("Select a file to upload.");
       return;
     }
-    if (file.size > MAX_EVIDENCE_FILE_SIZE_BYTES) {
-      setError(`File exceeds ${maxMb}MB limit.`);
+    const maxBytes = maxEvidenceFileSizeForMimeType(file.type);
+    if (file.size > maxBytes) {
+      setError(`File exceeds ${Math.round(maxBytes / (1024 * 1024))}MB limit.`);
       return;
     }
 
@@ -50,7 +48,17 @@ export function StageEvidenceUploader({ escrowId }: StageEvidenceUploaderProps) 
       payload.append("captureStage", captureStage);
       if (capturedAt.trim()) {
         payload.append("capturedAt", new Date(capturedAt).toISOString());
+      } else {
+        payload.append("capturedAt", new Date().toISOString());
       }
+      payload.append(
+        "captureContext",
+        JSON.stringify({
+          deviceTimeIso: new Date().toISOString(),
+          userAgent:
+            typeof window !== "undefined" ? window.navigator.userAgent : undefined,
+        })
+      );
       if (description.trim()) payload.append("description", description.trim());
 
       const response = await fetch(`/api/escrows/${escrowId}/evidence`, {

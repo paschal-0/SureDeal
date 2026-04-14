@@ -204,6 +204,24 @@ describe("payments adapter", () => {
     expect(verifiedRefund).toEqual({ reference: "RFD_2", status: "success" });
   });
 
+  it("fetches provider available balance from Paystack", async () => {
+    const payments = await loadPaymentsModule();
+    global.fetch = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        status: true,
+        message: "ok",
+        data: [
+          { currency: "USD", balance: 10 },
+          { currency: "NGN", balance: 1234567 },
+        ],
+      }),
+    })) as unknown as typeof fetch;
+
+    const balance = await payments.getProviderAvailableBalanceKobo("NGN");
+    expect(balance).toBe(BigInt(1234567));
+  });
+
   it("throws descriptive error when Paystack API call fails", async () => {
     const payments = await loadPaymentsModule();
     global.fetch = vi.fn(async () => ({
@@ -231,6 +249,16 @@ describe("payments adapter", () => {
 
     expect(payments.verifyWebhookSignature(body, validSig)).toBe(true);
     expect(payments.verifyWebhookSignature(body, "bad-signature")).toBe(false);
+  });
+
+  it("fails webhook verification when PAYSTACK_SECRET_KEY is missing", async () => {
+    vi.resetModules();
+    delete process.env.PAYSTACK_SECRET_KEY;
+    const payments = await import("./payments");
+    const body = JSON.stringify({ event: "charge.success", data: { id: 1 } });
+    const signature = crypto.createHmac("sha512", "sk_test_123").update(body).digest("hex");
+
+    expect(payments.verifyWebhookSignature(body, signature)).toBe(false);
   });
 
   it("re-exports Nigerian bank metadata", async () => {

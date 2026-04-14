@@ -3,6 +3,7 @@ import { auth } from "@/lib/auth";
 import { logger } from "@/lib/logger";
 import { consumeRateLimit, getRequestIp } from "@/lib/rate-limit";
 import { runFinancialReconciliation } from "@/lib/reconciliation";
+import { runOperationalObservabilitySweep } from "@/lib/observability";
 import { sendOpsAlert } from "@/lib/ops-alert";
 import { writeAdminAuditLog } from "@/lib/audit-log";
 import { hasAdminPermission } from "@/lib/rbac";
@@ -83,11 +84,21 @@ export async function POST(req: NextRequest) {
       typeof body?.freezeThresholdKobo === "string"
         ? String(body.freezeThresholdKobo)
         : process.env.RECONCILIATION_FREEZE_THRESHOLD_KOBO;
+    const rawBankBalance =
+      typeof body?.bankAvailableBalanceKobo === "number" ||
+      typeof body?.bankAvailableBalanceKobo === "string"
+        ? String(body.bankAvailableBalanceKobo)
+        : process.env.RECON_BANK_AVAILABLE_BALANCE_KOBO;
 
     const summary = await runFinancialReconciliation({
       limit,
       providerAvailableBalanceKobo: rawProviderBalance,
+      bankAvailableBalanceKobo: rawBankBalance,
       freezeThresholdKobo: rawFreezeThreshold,
+    });
+    const observability = await runOperationalObservabilitySweep({
+      actorId,
+      source: "reconciliation",
     });
 
     await writeAdminAuditLog({
@@ -102,8 +113,10 @@ export async function POST(req: NextRequest) {
       metadata: {
         limit,
         providerAvailableBalanceKobo: rawProviderBalance || null,
+        bankAvailableBalanceKobo: rawBankBalance || null,
         freezeThresholdKobo: rawFreezeThreshold || null,
         cronAuthorized,
+        observability,
         summary,
       },
     });
@@ -112,6 +125,7 @@ export async function POST(req: NextRequest) {
       {
         message: "Reconciliation completed",
         summary,
+        observability,
       },
       { status: 200 }
     );

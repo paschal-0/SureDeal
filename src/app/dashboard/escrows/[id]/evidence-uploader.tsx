@@ -7,7 +7,7 @@ import {
   DISPUTE_EVIDENCE_TYPE_OPTIONS,
   EVIDENCE_CAPTURE_STAGE_OPTIONS,
 } from "@/lib/dispute-evidence";
-import { MAX_EVIDENCE_FILE_SIZE_BYTES } from "@/lib/evidence-config";
+import { maxEvidenceFileSizeForMimeType } from "@/lib/evidence-config";
 
 interface EvidenceUploaderProps {
   disputeId: string;
@@ -29,8 +29,9 @@ export function EvidenceUploader({ disputeId }: EvidenceUploaderProps) {
       return;
     }
 
-    if (file.size > MAX_EVIDENCE_FILE_SIZE_BYTES) {
-      setError(`File exceeds ${Math.round(MAX_EVIDENCE_FILE_SIZE_BYTES / (1024 * 1024))}MB limit.`);
+    const maxBytes = maxEvidenceFileSizeForMimeType(file.type);
+    if (file.size > maxBytes) {
+      setError(`File exceeds ${Math.round(maxBytes / (1024 * 1024))}MB limit.`);
       return;
     }
 
@@ -43,6 +44,15 @@ export function EvidenceUploader({ disputeId }: EvidenceUploaderProps) {
       payload.append("file", file);
       payload.append("evidenceType", evidenceType);
       payload.append("captureStage", captureStage);
+      payload.append("capturedAt", new Date().toISOString());
+      payload.append(
+        "captureContext",
+        JSON.stringify({
+          deviceTimeIso: new Date().toISOString(),
+          userAgent:
+            typeof window !== "undefined" ? window.navigator.userAgent : undefined,
+        })
+      );
       if (description.trim()) payload.append("description", description.trim());
 
       const response = await fetch(`/api/disputes/${disputeId}/evidence`, {

@@ -3,6 +3,11 @@ import type { NextRequest } from "next/server";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { notifyUsers } from "@/lib/notifications";
+import {
+  canAccessDisputeThread,
+  canPostInDisputeStatus,
+  getDisputeThreadState,
+} from "@/lib/dispute-thread";
 import { GET, POST } from "./route";
 
 vi.mock("@/lib/auth", () => ({
@@ -13,13 +18,6 @@ vi.mock("@/lib/db", () => ({
   db: {
     dispute: {
       findUnique: vi.fn(),
-      update: vi.fn(),
-    },
-    disputeMessage: {
-      create: vi.fn(),
-    },
-    disputeEvent: {
-      create: vi.fn(),
     },
     $transaction: vi.fn(),
   },
@@ -27,6 +25,12 @@ vi.mock("@/lib/db", () => ({
 
 vi.mock("@/lib/notifications", () => ({
   notifyUsers: vi.fn(),
+}));
+
+vi.mock("@/lib/dispute-thread", () => ({
+  canAccessDisputeThread: vi.fn(),
+  canPostInDisputeStatus: vi.fn(),
+  getDisputeThreadState: vi.fn(),
 }));
 
 vi.mock("@/lib/logger", () => ({
@@ -57,23 +61,33 @@ describe("dispute messages route", () => {
   const mockedAuth = vi.mocked(auth);
   const mockedDb = vi.mocked(db, true);
   const mockedNotifyUsers = vi.mocked(notifyUsers);
+  const mockedCanAccessDisputeThread = vi.mocked(canAccessDisputeThread);
+  const mockedCanPostInDisputeStatus = vi.mocked(canPostInDisputeStatus);
+  const mockedGetDisputeThreadState = vi.mocked(getDisputeThreadState);
 
   beforeEach(() => {
     vi.clearAllMocks();
-    mockedDb.$transaction.mockImplementation(async (callback: (tx: unknown) => Promise<unknown>) => {
-      const tx = {
-        disputeMessage: {
-          create: mockedDb.disputeMessage.create,
-        },
-        dispute: {
-          update: mockedDb.dispute.update,
-        },
-        disputeEvent: {
-          create: mockedDb.disputeEvent.create,
-        },
-      };
-      return callback(tx as never);
-    });
+
+    mockedCanAccessDisputeThread.mockReturnValue(true);
+    mockedCanPostInDisputeStatus.mockReturnValue(true);
+    mockedGetDisputeThreadState.mockResolvedValue({
+      dispute: {
+        id: "dsp_1",
+        escrowId: "esc_1",
+        escrowTitle: "Phone sale",
+        status: "OPEN",
+        canPost: true,
+        firstResponseDueAt: null,
+        evidenceDueAt: null,
+        resolutionDueAt: null,
+        assignedAdminId: "admin_1",
+      },
+      messages: [],
+      events: [],
+      participants: [],
+      unreadCount: 0,
+      version: "v1",
+    } as never);
   });
 
   it("returns 401 when unauthenticated", async () => {
@@ -86,17 +100,13 @@ describe("dispute messages route", () => {
     expect(response.status).toBe(401);
   });
 
-  it("returns messages and events for authorized participant", async () => {
+  it("returns snapshot for authorized participant", async () => {
     mockedAuth.mockResolvedValue({
       user: { id: "buyer_1", role: "BUYER" },
     } as never);
     mockedDb.dispute.findUnique.mockResolvedValue({
       id: "dsp_1",
-      escrowId: "esc_1",
-      status: "OPEN",
       escrow: { buyerId: "buyer_1", sellerId: "seller_1" },
-      messages: [],
-      events: [],
     } as never);
 
     const response = await GET(makeGetRequest(), {
@@ -105,18 +115,20 @@ describe("dispute messages route", () => {
     const payload = await response.json();
 
     expect(response.status).toBe(200);
-    expect(payload.messages).toEqual([]);
-    expect(payload.events).toEqual([]);
+    expect(payload.version).toBe("v1");
+    expect(mockedGetDisputeThreadState).toHaveBeenCalledTimes(1);
   });
 
-  it("creates a thread message for dispute participant", async () => {
+  it("blocks posting when dispute thread is read-only", async () => {
     mockedAuth.mockResolvedValue({
       user: { id: "buyer_1", role: "BUYER" },
     } as never);
+    mockedCanPostInDisputeStatus.mockReturnValue(false);
     mockedDb.dispute.findUnique.mockResolvedValue({
       id: "dsp_1",
       escrowId: "esc_1",
-      status: "OPEN",
+      status: "RESOLVED_BUYER",
+      assignedAdminId: "admin_1",
       escrow: {
         id: "esc_1",
         title: "Phone sale",
@@ -124,26 +136,109 @@ describe("dispute messages route", () => {
         sellerId: "seller_1",
       },
     } as never);
-    mockedDb.disputeMessage.create.mockResolvedValue({
-      id: "msg_1",
-      message: "Please check attached proofs.",
-      authorRole: "BUYER",
-      author: { id: "buyer_1", name: "Buyer", email: "buyer@example.com" },
-    } as never);
-    mockedDb.dispute.update.mockResolvedValue({ id: "dsp_1" } as never);
-    mockedDb.disputeEvent.create.mockResolvedValue({ id: "evt_1" } as never);
 
-    const response = await POST(
-      makePostRequest({ message: "Please check attached proofs." }),
-      {
-        params: Promise.resolve({ id: "dsp_1" }),
-      }
+    const response = await POST(makePostRequest({ message: "need update" }), {
+      params: Promise.resolve({ id: "dsp_1" }),
+    });
+    const payload = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(payload.error).toMatch(/read-only/i);
+  });
+
+  it("creates a dispute message and notifies counterparties", async () => {
+    mockedAuth.mockResolvedValue({
+      user: { id: "buyer_1", role: "BUYER" },
+    } as never);
+    mockedDb.dispute.findUnique.mockResolvedValue({
+      id: "dsp_1",
+      escrowId: "esc_1",
+      status: "OPEN",
+      assignedAdminId: "admin_1",
+      escrow: {
+        id: "esc_1",
+        title: "Phone sale",
+        buyerId: "buyer_1",
+        sellerId: "seller_1",
+      },
+    } as never);
+
+    const tx = {
+      disputeParticipantState: {
+        createMany: vi.fn().mockResolvedValue({ count: 3 }),
+        upsert: vi.fn().mockResolvedValue({
+          id: "state_1",
+        }),
+        update: vi.fn().mockResolvedValue({
+          id: "state_2",
+        }),
+      },
+      disputeMessage: {
+        create: vi.fn().mockResolvedValue({
+          id: "msg_1",
+          message: "Please check proof.",
+          authorRole: "BUYER",
+          author: { id: "buyer_1", name: "Buyer", email: "buyer@example.com" },
+        }),
+      },
+      disputeMessageAttachment: {
+        findMany: vi.fn(),
+        updateMany: vi.fn(),
+      },
+      dispute: {
+        update: vi.fn().mockResolvedValue({ id: "dsp_1" }),
+      },
+      disputeEvent: {
+        create: vi.fn().mockResolvedValue({ id: "evt_1" }),
+      },
+    };
+
+    mockedDb.$transaction.mockImplementation(
+      async (callback: (transaction: typeof tx) => Promise<unknown>) => callback(tx)
     );
+    mockedGetDisputeThreadState.mockResolvedValue({
+      dispute: {
+        id: "dsp_1",
+        escrowId: "esc_1",
+        escrowTitle: "Phone sale",
+        status: "OPEN",
+        canPost: true,
+        firstResponseDueAt: null,
+        evidenceDueAt: null,
+        resolutionDueAt: null,
+        assignedAdminId: "admin_1",
+      },
+      messages: [
+        {
+          id: "msg_1",
+          message: "Please check proof.",
+          authorRole: "BUYER",
+          createdAt: new Date().toISOString(),
+          author: {
+            id: "buyer_1",
+            name: "Buyer",
+            email: "buyer@example.com",
+          },
+          metadata: {},
+          attachments: [],
+        },
+      ],
+      events: [],
+      participants: [],
+      unreadCount: 0,
+      version: "v2",
+    } as never);
+
+    const response = await POST(makePostRequest({ message: "Please check proof." }), {
+      params: Promise.resolve({ id: "dsp_1" }),
+    });
     const payload = await response.json();
 
     expect(response.status).toBe(201);
     expect(payload.message).toBe("Dispute message sent");
-    expect(mockedDb.disputeMessage.create).toHaveBeenCalledTimes(1);
+    expect(tx.disputeMessage.create).toHaveBeenCalledTimes(1);
+    expect(tx.disputeEvent.create).toHaveBeenCalledTimes(1);
     expect(mockedNotifyUsers).toHaveBeenCalledTimes(1);
   });
 });
+

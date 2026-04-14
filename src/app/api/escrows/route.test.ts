@@ -4,6 +4,7 @@ import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { createEscrowOrInvite, getUserEscrows } from "@/lib/escrow-engine";
 import { sendEmail } from "@/lib/mailer";
+import { runRiskAssessment } from "@/lib/risk-engine";
 import { GET, POST } from "./route";
 
 vi.mock("@/lib/auth", () => ({
@@ -25,6 +26,17 @@ vi.mock("@/lib/escrow-engine", () => ({
 
 vi.mock("@/lib/mailer", () => ({
   sendEmail: vi.fn(),
+}));
+
+vi.mock("@/lib/risk-engine", () => ({
+  runRiskAssessment: vi.fn(),
+  getRiskDecisionHttpStatus: vi.fn((action: string) =>
+    action === "MANUAL_REVIEW_HOLD" ? 423 : 403
+  ),
+  buildRiskBlockedResponse: vi.fn((decision: { action: string }) => ({
+    error: "Blocked by risk controls",
+    code: `RISK_${decision.action}`,
+  })),
 }));
 
 vi.mock("@/lib/idempotency", () => ({
@@ -64,6 +76,7 @@ describe("POST /api/escrows", () => {
   const mockedDb = vi.mocked(db, true);
   const mockedCreateEscrowOrInvite = vi.mocked(createEscrowOrInvite);
   const mockedSendEmail = vi.mocked(sendEmail);
+  const mockedRunRiskAssessment = vi.mocked(runRiskAssessment);
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -71,6 +84,17 @@ describe("POST /api/escrows", () => {
     delete process.env.SANCTIONS_EMAIL_BLOCKLIST;
     delete process.env.SANCTIONS_DOMAIN_BLOCKLIST;
     mockedSendEmail.mockResolvedValue(true as never);
+    mockedRunRiskAssessment.mockResolvedValue({
+      action: "ALLOW",
+      event: "ESCROW_CREATE",
+      score: 0,
+      summary: "allow",
+      actorId: "buyer_1",
+      subjectUserId: "buyer_1",
+      ipAddress: "127.0.0.1",
+      evaluatedAt: new Date().toISOString(),
+      triggeredRules: [],
+    } as never);
   });
 
   it("returns 401 when user is unauthenticated", async () => {
@@ -137,6 +161,35 @@ describe("POST /api/escrows", () => {
     expect(response.status).toBe(201);
     expect(payload.escrow.id).toBe("esc_1");
     expect(mockedCreateEscrowOrInvite).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns risk step-up response when deterministic rules block escrow creation", async () => {
+    mockedAuth.mockResolvedValue({ user: { id: "buyer_1" } } as never);
+    mockedDb.user.findUnique
+      .mockResolvedValueOnce({
+        id: "buyer_1",
+        email: "buyer@example.com",
+        kycStatus: "VERIFIED",
+      } as never)
+      .mockResolvedValueOnce(null as never);
+    mockedRunRiskAssessment.mockResolvedValueOnce({
+      action: "REQUIRE_STEP_UP",
+      event: "ESCROW_CREATE",
+      score: 49,
+      summary: "risk step-up",
+      actorId: "buyer_1",
+      subjectUserId: "buyer_1",
+      ipAddress: "127.0.0.1",
+      evaluatedAt: new Date().toISOString(),
+      triggeredRules: [{ ruleId: "device.new_fingerprint", points: 8, reason: "new device" }],
+    } as never);
+
+    const response = await POST(makePostRequest(validBody));
+    const payload = await response.json();
+
+    expect(response.status).toBe(403);
+    expect(payload.code).toBe("RISK_REQUIRE_STEP_UP");
+    expect(mockedCreateEscrowOrInvite).not.toHaveBeenCalled();
   });
 
   it("creates escrow without KYC check below threshold", async () => {

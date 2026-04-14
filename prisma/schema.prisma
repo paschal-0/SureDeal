@@ -84,28 +84,31 @@ model User {
   updatedAt                 DateTime             @updatedAt
 
   // Relations
-  accounts                 Account[]
-  sessions                 Session[]
-  escrowsAsBuyer           Escrow[]                @relation("BuyerEscrows")
-  escrowsAsSeller          Escrow[]                @relation("SellerEscrows")
-  disputesOpened           Dispute[]               @relation("DisputeOpener")
-  assignedDisputes         Dispute[]               @relation("DisputeAssignee")
-  evidenceUploaded         Evidence[]
-  escrowEvidenceUploaded   EscrowEvidence[]
-  disputeMessages          DisputeMessage[]
-  disputeEvents            DisputeEvent[]
-  notifications            Notification[]
-  transactions             Transaction[]
-  escrowNotes              EscrowNote[]
-  statusChanges            EscrowStatusHistory[]
-  notificationPreference   NotificationPreference?
-  pushSubscriptions        PushSubscription[]
-  adminAuditLogs           AdminAuditLog[]         @relation("AdminAuditActor")
-  adminInvitationsSent     AdminInvitation[]       @relation("AdminInvitationsSent")
-  adminInvitationsAccepted AdminInvitation[]       @relation("AdminInvitationsAccepted")
-  adminInvitationsRevoked  AdminInvitation[]       @relation("AdminInvitationsRevoked")
-  escrowInvitesInitiated   EscrowInvite[]          @relation("EscrowInvitesInitiated")
-  escrowInvitesClaimed     EscrowInvite[]          @relation("EscrowInvitesClaimed")
+  accounts                    Account[]
+  sessions                    Session[]
+  escrowsAsBuyer              Escrow[]                   @relation("BuyerEscrows")
+  escrowsAsSeller             Escrow[]                   @relation("SellerEscrows")
+  disputesOpened              Dispute[]                  @relation("DisputeOpener")
+  assignedDisputes            Dispute[]                  @relation("DisputeAssignee")
+  evidenceUploaded            Evidence[]
+  uploadedDisputeAttachments  DisputeMessageAttachment[] @relation("DisputeAttachmentUploader")
+  moderatedDisputeAttachments DisputeMessageAttachment[] @relation("DisputeAttachmentModerator")
+  disputeParticipantStates    DisputeParticipantState[]
+  escrowEvidenceUploaded      EscrowEvidence[]
+  disputeMessages             DisputeMessage[]
+  disputeEvents               DisputeEvent[]
+  notifications               Notification[]
+  transactions                Transaction[]
+  escrowNotes                 EscrowNote[]
+  statusChanges               EscrowStatusHistory[]
+  notificationPreference      NotificationPreference?
+  pushSubscriptions           PushSubscription[]
+  adminAuditLogs              AdminAuditLog[]            @relation("AdminAuditActor")
+  adminInvitationsSent        AdminInvitation[]          @relation("AdminInvitationsSent")
+  adminInvitationsAccepted    AdminInvitation[]          @relation("AdminInvitationsAccepted")
+  adminInvitationsRevoked     AdminInvitation[]          @relation("AdminInvitationsRevoked")
+  escrowInvitesInitiated      EscrowInvite[]             @relation("EscrowInvitesInitiated")
+  escrowInvitesClaimed        EscrowInvite[]             @relation("EscrowInvitesClaimed")
 
   @@map("users")
 }
@@ -452,6 +455,7 @@ enum DisputeEventType {
   ESCALATED
   RESOLVED
   SLA_BREACH
+  REOPENED
 }
 
 enum EvidenceCaptureStage {
@@ -472,6 +476,12 @@ enum VisionDamageSeverity {
   LOW
   MODERATE
   SEVERE
+}
+
+enum AttachmentModerationStatus {
+  PENDING
+  APPROVED
+  REJECTED
 }
 
 model Dispute {
@@ -505,10 +515,12 @@ model Dispute {
   updatedAt           DateTime         @updatedAt
 
   // Relations
-  evidence      Evidence[]
-  visionSummary DisputeVisionSummary?
-  messages      DisputeMessage[]
-  events        DisputeEvent[]
+  evidence          Evidence[]
+  attachments       DisputeMessageAttachment[]
+  participantStates DisputeParticipantState[]
+  visionSummary     DisputeVisionSummary?
+  messages          DisputeMessage[]
+  events            DisputeEvent[]
 
   @@index([escrowId])
   @@index([assignedAdminId])
@@ -607,15 +619,16 @@ model DisputeVisionSummary {
 }
 
 model DisputeMessage {
-  id         String                   @id @default(cuid())
-  disputeId  String
-  dispute    Dispute                  @relation(fields: [disputeId], references: [id], onDelete: Cascade)
-  authorId   String
-  author     User                     @relation(fields: [authorId], references: [id], onDelete: Cascade)
-  authorRole DisputeMessageAuthorRole
-  message    String                   @db.Text
-  metadata   Json?
-  createdAt  DateTime                 @default(now())
+  id          String                     @id @default(cuid())
+  disputeId   String
+  dispute     Dispute                    @relation(fields: [disputeId], references: [id], onDelete: Cascade)
+  authorId    String
+  author      User                       @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  authorRole  DisputeMessageAuthorRole
+  message     String                     @db.Text
+  metadata    Json?
+  attachments DisputeMessageAttachment[]
+  createdAt   DateTime                   @default(now())
 
   @@index([disputeId, createdAt])
   @@index([authorId, createdAt])
@@ -637,6 +650,53 @@ model DisputeEvent {
   @@index([disputeId, createdAt])
   @@index([eventType, createdAt])
   @@map("dispute_events")
+}
+
+model DisputeMessageAttachment {
+  id               String                     @id @default(cuid())
+  disputeId        String
+  dispute          Dispute                    @relation(fields: [disputeId], references: [id], onDelete: Cascade)
+  messageId        String?
+  message          DisputeMessage?            @relation(fields: [messageId], references: [id], onDelete: SetNull)
+  uploadedById     String
+  uploadedBy       User                       @relation("DisputeAttachmentUploader", fields: [uploadedById], references: [id], onDelete: Cascade)
+  fileUrl          String
+  fileHash         String?
+  fileType         String
+  fileName         String
+  fileSize         Int
+  moderationStatus AttachmentModerationStatus @default(PENDING)
+  moderationReason String?                    @db.Text
+  moderatedById    String?
+  moderatedBy      User?                      @relation("DisputeAttachmentModerator", fields: [moderatedById], references: [id], onDelete: SetNull)
+  moderatedAt      DateTime?
+  createdAt        DateTime                   @default(now())
+  updatedAt        DateTime                   @updatedAt
+
+  @@index([disputeId, createdAt])
+  @@index([messageId])
+  @@index([moderationStatus, createdAt])
+  @@index([uploadedById, createdAt])
+  @@map("dispute_message_attachments")
+}
+
+model DisputeParticipantState {
+  id          String    @id @default(cuid())
+  disputeId   String
+  dispute     Dispute   @relation(fields: [disputeId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  unreadCount Int       @default(0)
+  lastReadAt  DateTime?
+  lastSeenAt  DateTime?
+  typingUntil DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([disputeId, userId])
+  @@index([disputeId, updatedAt])
+  @@index([userId, updatedAt])
+  @@map("dispute_participant_states")
 }
 
 // ============================================================

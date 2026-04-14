@@ -173,7 +173,10 @@ export async function runEscrowLifecycleAutomation(options?: {
       summary.autoReleased.transitionedToCompleted += 1;
 
       try {
-        const payout = await initiateEscrowPayout(escrow.id);
+        const payout = await initiateEscrowPayout(escrow.id, {
+          initiatedById: escrow.buyerId,
+          source: "system.lifecycle.auto_release",
+        });
         if (payout.initiated) {
           summary.autoReleased.payoutInitiated += 1;
         }

@@ -25,6 +25,7 @@ import { EscrowNotes } from "./escrow-notes";
 import { EvidenceUploader } from "./evidence-uploader";
 import { StageEvidenceUploader } from "./stage-evidence-uploader";
 import { DisputeThreadClient } from "@/app/dashboard/_components/dispute-thread-client";
+import { getDisputeThreadState } from "@/lib/dispute-thread";
 import { EscrowStatus } from "@prisma/client";
 
 function getProgressIndex(status: EscrowStatus) {
@@ -165,10 +166,13 @@ export default async function EscrowDetailPage({ params }: { params: Promise<{ i
   const payoutActions: EscrowActionKey[] = ["confirm", "settle", "refund"];
   const disputeActions: EscrowActionKey[] = ["dispute"];
   const latestDispute = escrow.disputes[0];
-  const canPostDisputeMessage =
-    Boolean(latestDispute) &&
-    latestDispute.status !== "CLOSED" &&
-    (isBuyer || isSeller || isAdmin);
+  const latestDisputeThread = latestDispute
+    ? await getDisputeThreadState({
+        disputeId: latestDispute.id,
+        viewerId: userId,
+        viewerRole: session.user.role,
+      })
+    : null;
 
   return (
     <div className="min-h-screen bg-[#F8FAF3] dark:bg-[#050813] pb-28 text-[#191C18] dark:text-[#EFF2EB] md:pb-0">
@@ -318,26 +322,12 @@ export default async function EscrowDetailPage({ params }: { params: Promise<{ i
               </section>
             </div>
 
-            {latestDispute ? (
+            {latestDispute && latestDisputeThread ? (
               <DisputeThreadClient
                 disputeId={latestDispute.id}
                 currentUserId={userId}
-                canPost={Boolean(canPostDisputeMessage)}
-                messages={latestDispute.messages.map((item) => ({
-                  id: item.id,
-                  message: item.message,
-                  authorRole: item.authorRole,
-                  createdAt: item.createdAt,
-                  author: item.author,
-                }))}
-                events={latestDispute.events.map((item) => ({
-                  id: item.id,
-                  eventType: item.eventType,
-                  title: item.title,
-                  detail: item.detail,
-                  createdAt: item.createdAt,
-                  actor: item.actor,
-                }))}
+                viewerIsAdmin={isAdmin}
+                initialThread={latestDisputeThread}
               />
             ) : null}
 

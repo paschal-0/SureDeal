@@ -11,8 +11,15 @@
 import crypto from "crypto";
 import { NIGERIAN_BANKS } from "./banks";
 
-const PAYSTACK_SECRET_KEY = process.env.PAYSTACK_SECRET_KEY!;
 const PAYSTACK_BASE_URL = "https://api.paystack.co";
+
+function getPaystackSecretKey() {
+    const key = process.env.PAYSTACK_SECRET_KEY?.trim();
+    if (!key) {
+        throw new Error("PAYSTACK_SECRET_KEY is not configured.");
+    }
+    return key;
+}
 
 // ============================================================
 // TYPES
@@ -104,6 +111,15 @@ interface PaystackRefundVerifyResponse {
     };
 }
 
+interface PaystackBalanceResponse {
+    status: boolean;
+    message: string;
+    data: Array<{
+        currency: string;
+        balance: number;
+    }>;
+}
+
 export interface PaystackWebhookEvent {
     event: string;
     data: {
@@ -133,7 +149,7 @@ async function paystackRequest<T>(
     const response = await fetch(`${PAYSTACK_BASE_URL}${endpoint}`, {
         method,
         headers: {
-            Authorization: `Bearer ${PAYSTACK_SECRET_KEY}`,
+            Authorization: `Bearer ${getPaystackSecretKey()}`,
             "Content-Type": "application/json",
         },
         body: body ? JSON.stringify(body) : undefined,
@@ -356,6 +372,23 @@ export async function verifyRefund(reference: string): Promise<{
     };
 }
 
+/**
+ * Fetch provider available balance in kobo from Paystack balance endpoint.
+ */
+export async function getProviderAvailableBalanceKobo(
+    currency = "NGN"
+): Promise<bigint> {
+    const result = await paystackRequest<PaystackBalanceResponse>("/balance");
+    const normalizedCurrency = currency.toUpperCase();
+    const match = result.data.find(
+        (row) => row.currency?.toUpperCase() === normalizedCurrency
+    );
+    if (!match) {
+        throw new Error(`No Paystack balance row found for currency ${normalizedCurrency}.`);
+    }
+    return BigInt(match.balance);
+}
+
 // ============================================================
 // WEBHOOK VERIFICATION
 // ============================================================
@@ -367,11 +400,18 @@ export function verifyWebhookSignature(
     body: string,
     signature: string
 ): boolean {
+    const secret = process.env.PAYSTACK_SECRET_KEY?.trim();
+    if (!secret) return false;
+    if (!signature || !/^[a-fA-F0-9]{128}$/.test(signature.trim())) return false;
+
     const hash = crypto
-        .createHmac("sha512", PAYSTACK_SECRET_KEY)
+        .createHmac("sha512", secret)
         .update(body)
         .digest("hex");
 
-    return hash === signature;
+    const hashBuffer = Buffer.from(hash, "hex");
+    const signatureBuffer = Buffer.from(signature.trim(), "hex");
+    if (hashBuffer.length !== signatureBuffer.length) return false;
+    return crypto.timingSafeEqual(hashBuffer, signatureBuffer);
 }
 export { NIGERIAN_BANKS };

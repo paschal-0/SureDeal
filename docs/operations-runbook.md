@@ -31,6 +31,7 @@ Legacy environments created with `db push` (one-time recovery):
   - Reconciliation endpoint failures
   - Lifecycle automation failures
   - Critical Paystack webhook processing failures
+  - Observability threshold breaches (webhook spikes, stuck escrows, delayed payouts, SSE instability, SLA spikes)
 
 Alert payload includes event name, severity, message, context, environment, and timestamp.
 
@@ -40,6 +41,9 @@ Alert payload includes event name, severity, message, context, environment, and 
 - Lifecycle: `POST /api/admin/lifecycle/run`
   - Auth: admin session with `OPERATIONS_RUN` permission or `x-lifecycle-key`
   - Optional payload: `disputeEscalationDays`
+  - Cron-authenticated lifecycle runs execute guarded daily reconciliation (once per UTC day) unless disabled.
+- Observability sweep: `POST /api/admin/operations/observability/run`
+  - Auth: admin session with `OPERATIONS_RUN` permission or `x-observability-key`
 
 ## 5. Launch Readiness Gate
 - Endpoint: `GET /api/admin/readiness/report`
@@ -118,3 +122,25 @@ After restore:
 3. Run lifecycle job and confirm stale transitions are repaired.
 4. Inspect finance exception queue and audit logs.
 5. Use manual settle/refund/finance resolution endpoints only after root-cause verification.
+
+## 11. Evidence Integrity Export
+- Signed upload receipts are recorded in audit logs (`evidence.receipt.issued`).
+- Export immutable evidence timelines for dispute review/legal:
+  - `GET /api/disputes/:id/evidence/export?format=json`
+  - `GET /api/disputes/:id/evidence/export?format=pdf`
+
+## 12. Fraud/Risk Rules Operations
+- Deterministic risk checks run on:
+  - escrow creation
+  - funding initialization
+  - payout initiation
+  - login attempts
+- Risk decisions are explainable and audited:
+  - `system.risk.decision`
+  - `system.risk.step_up.required`
+  - `system.risk.manual_review.hold`
+  - `system.risk.temporary_block`
+- Action runbook:
+  - `REQUIRE_STEP_UP`: user must complete OTP + KYC refresh + liveness before retry.
+  - `MANUAL_REVIEW_HOLD`: route to trust/ops queue; verify identity, device/IP, transaction intent.
+  - `TEMPORARY_BLOCK`: maintain lock for configured cooldown, then reassess on next attempt.

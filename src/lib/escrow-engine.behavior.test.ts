@@ -105,6 +105,9 @@ describe("escrow-engine transactional behavior", () => {
       disputeEvent: {
         create: vi.fn().mockResolvedValue({ id: "evt_1" }),
       },
+      disputeParticipantState: {
+        createMany: vi.fn().mockResolvedValue({ count: 2 }),
+      },
       escrowStatusHistory: {
         create: vi.fn().mockResolvedValue({ id: "hist_1" }),
       },

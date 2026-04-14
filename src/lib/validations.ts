@@ -163,6 +163,7 @@ export const createDisputeMessageSchema = z.object({
         .trim()
         .min(2, "Message must be at least 2 characters")
         .max(2000, "Message must not exceed 2000 characters"),
+    attachmentIds: z.array(z.string().min(1).max(191)).max(8).optional(),
 });
 
 export const adminUpdateKycSchema = z.object({

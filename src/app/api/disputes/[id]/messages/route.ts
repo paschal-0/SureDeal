@@ -1,33 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
-import { DisputeMessageAuthorRole, DisputeStatus } from "@prisma/client";
+import { DisputeMessageAuthorRole } from "@prisma/client";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
+import {
+  canAccessDisputeThread,
+  canPostInDisputeStatus,
+  getDisputeThreadState,
+} from "@/lib/dispute-thread";
 import { logger } from "@/lib/logger";
 import { notifyUsers } from "@/lib/notifications";
 import { hasAdminPermission } from "@/lib/rbac";
 import { createDisputeMessageSchema } from "@/lib/validations";
-
-const WRITABLE_STATUSES: DisputeStatus[] = [
-  "OPEN",
-  "UNDER_REVIEW",
-  "EVIDENCE_REQUESTED",
-  "ESCALATED",
-  "RESOLVED_BUYER",
-  "RESOLVED_SELLER",
-];
-
-function canAccessDispute(params: {
-  userId: string;
-  role?: string;
-  buyerId: string;
-  sellerId: string;
-}) {
-  return (
-    hasAdminPermission(params.role, "DISPUTE_MANAGE") ||
-    params.userId === params.buyerId ||
-    params.userId === params.sellerId
-  );
-}
 
 function actorRoleForDispute(params: {
   userId: string;
@@ -51,49 +34,38 @@ export async function GET(
     }
 
     const { id } = await params;
-    const dispute = await db.dispute.findUnique({
+    const disputeMeta = await db.dispute.findUnique({
       where: { id },
       select: {
         id: true,
-        escrowId: true,
-        status: true,
         escrow: { select: { buyerId: true, sellerId: true } },
-        messages: {
-          include: {
-            author: { select: { id: true, name: true, email: true } },
-          },
-          orderBy: { createdAt: "asc" },
-          take: 250,
-        },
-        events: {
-          include: {
-            actor: { select: { id: true, name: true, email: true } },
-          },
-          orderBy: { createdAt: "asc" },
-          take: 400,
-        },
       },
     });
-
-    if (!dispute) {
+    if (!disputeMeta) {
       return NextResponse.json({ error: "Dispute not found" }, { status: 404 });
     }
 
     if (
-      !canAccessDispute({
+      !canAccessDisputeThread({
         userId: session.user.id,
         role: session.user.role,
-        buyerId: dispute.escrow.buyerId,
-        sellerId: dispute.escrow.sellerId,
+        buyerId: disputeMeta.escrow.buyerId,
+        sellerId: disputeMeta.escrow.sellerId,
       })
     ) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
-    return NextResponse.json({
-      messages: dispute.messages,
-      events: dispute.events,
+    const thread = await getDisputeThreadState({
+      disputeId: id,
+      viewerId: session.user.id,
+      viewerRole: session.user.role,
     });
+    if (!thread) {
+      return NextResponse.json({ error: "Dispute not found" }, { status: 404 });
+    }
+
+    return NextResponse.json(thread);
   } catch (error) {
     logger.error("List dispute messages error", {
       error: error instanceof Error ? error.message : "unknown",
@@ -128,6 +100,7 @@ export async function POST(
         id: true,
         escrowId: true,
         status: true,
+        assignedAdminId: true,
         escrow: {
           select: {
             id: true,
@@ -144,7 +117,7 @@ export async function POST(
     }
 
     if (
-      !canAccessDispute({
+      !canAccessDisputeThread({
         userId: session.user.id,
         role: session.user.role,
         buyerId: dispute.escrow.buyerId,
@@ -154,9 +127,12 @@ export async function POST(
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
-    if (!WRITABLE_STATUSES.includes(dispute.status)) {
+    if (!canPostInDisputeStatus(dispute.status)) {
       return NextResponse.json(
-        { error: "Dispute thread is closed for new messages." },
+        {
+          error:
+            "Dispute thread is read-only after resolution. An admin must reopen it before posting.",
+        },
         { status: 400 }
       );
     }
@@ -167,20 +143,73 @@ export async function POST(
       buyerId: dispute.escrow.buyerId,
       sellerId: dispute.escrow.sellerId,
     });
+    const actorIsAdmin = authorRole === "ADMIN";
     const now = new Date();
+    const attachmentIds = validated.attachmentIds || [];
+    const participants = [
+      dispute.escrow.buyerId,
+      dispute.escrow.sellerId,
+      dispute.assignedAdminId || undefined,
+    ].filter((value): value is string => Boolean(value));
 
     const message = await db.$transaction(async (tx) => {
+      await tx.disputeParticipantState.createMany({
+        data: participants.map((userId) => ({
+          disputeId: dispute.id,
+          userId,
+          unreadCount: 0,
+        })),
+        skipDuplicates: true,
+      });
+
       const createdMessage = await tx.disputeMessage.create({
         data: {
           disputeId: dispute.id,
           authorId: session.user.id,
           authorRole,
           message: validated.message.trim(),
+          metadata: attachmentIds.length
+            ? {
+                attachmentIds,
+              }
+            : undefined,
         },
         include: {
           author: { select: { id: true, name: true, email: true } },
         },
       });
+
+      if (attachmentIds.length > 0) {
+        const pendingAttachments = await tx.disputeMessageAttachment.findMany({
+          where: {
+            id: { in: attachmentIds },
+            disputeId: dispute.id,
+            messageId: null,
+          },
+        });
+        if (pendingAttachments.length !== attachmentIds.length) {
+          throw new Error("Some attachments are invalid or already linked.");
+        }
+        if (!actorIsAdmin) {
+          const invalidOwnership = pendingAttachments.some(
+            (item) => item.uploadedById !== session.user.id
+          );
+          if (invalidOwnership) {
+            throw new Error("Only your pending attachments can be linked.");
+          }
+        }
+
+        await tx.disputeMessageAttachment.updateMany({
+          where: {
+            id: { in: attachmentIds },
+            disputeId: dispute.id,
+            messageId: null,
+          },
+          data: {
+            messageId: createdMessage.id,
+          },
+        });
+      }
 
       await tx.dispute.update({
         where: { id: dispute.id },
@@ -189,6 +218,46 @@ export async function POST(
             ? { lastAdminResponseAt: now }
             : { lastPartyResponseAt: now },
       });
+
+      await tx.disputeParticipantState.upsert({
+        where: {
+          disputeId_userId: {
+            disputeId: dispute.id,
+            userId: session.user.id,
+          },
+        },
+        create: {
+          disputeId: dispute.id,
+          userId: session.user.id,
+          unreadCount: 0,
+          lastReadAt: now,
+          lastSeenAt: now,
+          typingUntil: null,
+        },
+        update: {
+          unreadCount: 0,
+          lastReadAt: now,
+          lastSeenAt: now,
+          typingUntil: null,
+        },
+      });
+
+      const recipients = participants.filter((userId) => userId !== session.user.id);
+      await Promise.all(
+        recipients.map((userId) =>
+          tx.disputeParticipantState.update({
+            where: {
+              disputeId_userId: {
+                disputeId: dispute.id,
+                userId,
+              },
+            },
+            data: {
+              unreadCount: { increment: 1 },
+            },
+          })
+        )
+      );
 
       await tx.disputeEvent.create({
         data: {
@@ -202,6 +271,7 @@ export async function POST(
               : validated.message,
           metadata: {
             authorRole,
+            attachmentCount: attachmentIds.length,
           },
         },
       });
@@ -223,15 +293,28 @@ export async function POST(
           metadata: {
             disputeId: dispute.id,
             escrowId: dispute.escrow.id,
+            attachmentCount: attachmentIds.length,
           },
         }))
       );
     }
 
+    const thread = await getDisputeThreadState({
+      disputeId: dispute.id,
+      viewerId: session.user.id,
+      viewerRole: session.user.role,
+    });
+    const enriched =
+      thread?.messages.find((item) => item.id === message.id) ||
+      ({
+        ...message,
+        attachments: [],
+      } as const);
+
     return NextResponse.json(
       {
         message: "Dispute message sent",
-        item: message,
+        item: enriched,
       },
       { status: 201 }
     );
@@ -239,6 +322,12 @@ export async function POST(
     if (error instanceof Error && error.name === "ZodError") {
       return NextResponse.json(
         { error: "Validation failed", details: error },
+        { status: 400 }
+      );
+    }
+    if (error instanceof Error) {
+      return NextResponse.json(
+        { error: error.message },
         { status: 400 }
       );
     }

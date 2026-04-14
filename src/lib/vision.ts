@@ -1,7 +1,10 @@
+import crypto from "crypto";
 import { EvidenceCaptureStage, Prisma, VisionDamageSeverity } from "@prisma/client";
 import { db } from "@/lib/db";
+import { isLocalEvidenceUrl, resolveLocalEvidencePath } from "@/lib/evidence-storage";
 import { logger } from "@/lib/logger";
 import { notifyUsers } from "@/lib/notifications";
+import fs from "fs/promises";
 
 const VISION_MODEL_VERSION = "suredeal-cv-v1";
 
@@ -72,11 +75,95 @@ function trackingCodesFromText(value: string) {
   return (value.toUpperCase().match(/[A-Z]{2,4}\d{6,12}/g) || []).slice(0, 5);
 }
 
+function hashPrefix(value: string) {
+  return crypto.createHash("sha256").update(value).digest("hex").slice(0, 16);
+}
+
+function overlapSimilarity(left: string[], right: string[]) {
+  if (left.length === 0 || right.length === 0) return 0;
+  const leftSet = new Set(left);
+  const rightSet = new Set(right);
+  let overlap = 0;
+  for (const token of leftSet) {
+    if (rightSet.has(token)) overlap += 1;
+  }
+  const denominator = Math.max(leftSet.size, rightSet.size);
+  if (denominator === 0) return 0;
+  return overlap / denominator;
+}
+
+async function loadEvidenceBuffer(fileUrl: string) {
+  try {
+    if (isLocalEvidenceUrl(fileUrl)) {
+      const path = resolveLocalEvidencePath(fileUrl);
+      return await fs.readFile(path);
+    }
+    const response = await fetch(fileUrl, { cache: "no-store" });
+    if (!response.ok) return null;
+    const bytes = await response.arrayBuffer();
+    return Buffer.from(bytes);
+  } catch {
+    return null;
+  }
+}
+
+function sampleFrameFingerprintsFromBuffer(buffer: Buffer, frameCount = 6) {
+  if (buffer.byteLength === 0) return [];
+  const step = Math.max(1, Math.floor(buffer.byteLength / frameCount));
+  const fingerprints: string[] = [];
+  for (let i = 0; i < frameCount; i += 1) {
+    const start = i * step;
+    const end = Math.min(buffer.byteLength, start + step);
+    const chunk = buffer.subarray(start, end);
+    fingerprints.push(
+      crypto.createHash("sha256").update(chunk).digest("hex").slice(0, 16)
+    );
+  }
+  return fingerprints;
+}
+
+async function deriveFrameSignals(params: {
+  fileType: string;
+  fileUrl: string;
+  fileHash: string | null;
+  fileName: string;
+}) {
+  if (!params.fileType.startsWith("video/")) {
+    const base = params.fileHash || hashPrefix(params.fileName);
+    return {
+      isVideo: false,
+      extractionMethod: "hash-single-frame",
+      frameFingerprints: [base.slice(0, 16)],
+      frameCount: 1,
+    };
+  }
+
+  const buffer = await loadEvidenceBuffer(params.fileUrl);
+  if (buffer && buffer.byteLength > 0) {
+    const frames = sampleFrameFingerprintsFromBuffer(buffer, 8);
+    return {
+      isVideo: true,
+      extractionMethod: "byte-sampling",
+      frameFingerprints: frames,
+      frameCount: frames.length,
+    };
+  }
+
+  const fallback = (params.fileHash || hashPrefix(params.fileName)).slice(0, 16);
+  return {
+    isVideo: true,
+    extractionMethod: "hash-fallback",
+    frameFingerprints: [fallback],
+    frameCount: 1,
+  };
+}
+
 async function analyzeEvidenceItem(params: {
   evidence: {
     id: string;
     disputeId: string;
     captureStage: EvidenceCaptureStage;
+    fileUrl: string;
     fileHash: string | null;
     fileName: string;
     fileType: string;
@@ -148,6 +235,25 @@ async function analyzeEvidenceItem(params: {
     take: 40,
     orderBy: { createdAt: "desc" },
   });
+  const priorDisputeEvidence = await db.evidence.findMany({
+    where: {
+      disputeId: params.evidence.disputeId,
+      id: { not: params.evidence.id },
+      createdAt: { lte: params.evidence.createdAt },
+    },
+    select: {
+      id: true,
+      fileHash: true,
+      fileName: true,
+      fileType: true,
+      captureStage: true,
+      description: true,
+      evidenceType: true,
+      createdAt: true,
+    },
+    take: 40,
+    orderBy: { createdAt: "desc" },
+  });
 
   const historicalReuseCount = params.evidence.fileHash
     ? await db.evidence.count({
@@ -167,9 +273,62 @@ async function analyzeEvidenceItem(params: {
     const similarity = jaccardSimilarity(params.evidence.fileName, item.fileName);
     return Math.max(best, similarity);
   }, 0);
+  const currentFrameSignals = await deriveFrameSignals({
+    fileType: params.evidence.fileType,
+    fileUrl: params.evidence.fileUrl,
+    fileHash: params.evidence.fileHash,
+    fileName: params.evidence.fileName,
+  });
+  const comparisonCandidates = [
+    ...baselineEvidence.map((item) => ({
+      baselineId: item.id,
+      baselineSource: "ESCROW_STAGE",
+      baselineFileName: item.fileName,
+      baselineFileType: "image/*",
+      frameFingerprints: [((item.fileHash || hashPrefix(item.fileName)).slice(0, 16))],
+    })),
+    ...priorDisputeEvidence.map((item) => ({
+      baselineId: item.id,
+      baselineSource: "DISPUTE_EVIDENCE",
+      baselineFileName: item.fileName,
+      baselineFileType: item.fileType,
+      frameFingerprints: [((item.fileHash || hashPrefix(item.fileName)).slice(0, 16))],
+    })),
+  ];
+  const sideBySideDiffs = comparisonCandidates
+    .map((candidate) => {
+      const similarityScore = clamp(
+        Math.round(
+          overlapSimilarity(currentFrameSignals.frameFingerprints, candidate.frameFingerprints) * 100
+        ),
+        0,
+        100
+      );
+      const differenceScore = 100 - similarityScore;
+      const likelyDifference =
+        differenceScore >= 70
+          ? "high_visual_change"
+          : differenceScore >= 40
+            ? "moderate_visual_change"
+            : "low_visual_change";
+      return {
+        baselineEvidenceId: candidate.baselineId,
+        baselineSource: candidate.baselineSource,
+        baselineFileName: candidate.baselineFileName,
+        baselineFileType: candidate.baselineFileType,
+        similarityScore,
+        differenceScore,
+        likelyDifference,
+      };
+    })
+    .sort((left, right) => right.differenceScore - left.differenceScore)
+    .slice(0, 6);
+  const bestComparisonSimilarity = sideBySideDiffs[0]
+    ? 100 - sideBySideDiffs[0].differenceScore
+    : 0;
   const parcelMatchScore = isExactStageMatch
     ? 100
-    : clamp(Math.round(bestNameSimilarity * 100), 0, 100);
+    : clamp(Math.round(Math.max(bestNameSimilarity * 100, bestComparisonSimilarity)), 0, 100);
 
   const baselineTracking = new Set(
     baselineEvidence.flatMap((item) =>
@@ -209,6 +368,12 @@ async function analyzeEvidenceItem(params: {
     isExactStageMatch,
     baselineTrackingCodes: [...baselineTracking].slice(0, 10),
     currentTrackingCodes: currentTracking,
+    frameSignals: {
+      isVideo: currentFrameSignals.isVideo,
+      extractionMethod: currentFrameSignals.extractionMethod,
+      frameCount: currentFrameSignals.frameCount,
+      sideBySideDiffs,
+    },
   };
 
   const confidence = clamp(
@@ -217,7 +382,8 @@ async function analyzeEvidenceItem(params: {
         (isExactStageMatch ? 25 : 0) +
         Math.min(20, baselineEvidence.length * 3) +
         (currentTracking.length > 0 ? 10 : 0) +
-        (params.evidence.fileType.startsWith("image/") ? 10 : 0)
+        (params.evidence.fileType.startsWith("image/") ? 10 : 0) +
+        (currentFrameSignals.isVideo ? 8 : 0)
     ),
     15,
     95
@@ -247,6 +413,11 @@ async function analyzeEvidenceItem(params: {
         intactKeywordsScore: intactSignal,
       },
       timeline: metadata,
+      comparison: {
+        sideBySideDiffs,
+        extractionMethod: currentFrameSignals.extractionMethod,
+        frameCount: currentFrameSignals.frameCount,
+      },
     } as Prisma.InputJsonValue,
   };
 }
@@ -317,6 +488,19 @@ async function recomputeDisputeVisionSummary(disputeId: string) {
   const avgParcelMatch = average(completed.map((item) => item.parcelMatchScore ?? 50));
   const avgConfidence = average(completed.map((item) => item.confidence ?? 0));
   const avgDuplicateReuse = average(completed.map((item) => item.duplicateReuseScore ?? 0));
+  const avgComparisonDiff = average(
+    completed.map((item) => {
+      const findings = jsonObject(item.findings as Prisma.JsonValue);
+      const comparison = jsonObject(findings.comparison as Prisma.JsonValue);
+      const rawDiffs = comparison.sideBySideDiffs;
+      if (!Array.isArray(rawDiffs) || rawDiffs.length === 0) return 0;
+      const head = rawDiffs[0];
+      if (!head || typeof head !== "object" || Array.isArray(head)) return 0;
+      const value = (head as Record<string, unknown>).differenceScore;
+      if (typeof value !== "number" || !Number.isFinite(value)) return 0;
+      return value;
+    })
+  );
 
   const plausibilityScore = clamp(
     Math.round(
@@ -376,6 +560,7 @@ async function recomputeDisputeVisionSummary(disputeId: string) {
         avgTamper,
         avgLabelConsistency: avgLabel,
         avgParcelMatch,
+        avgComparisonDiff,
         avgDuplicateReuse,
       } as Prisma.InputJsonValue,
       recommendation: {
@@ -398,6 +583,7 @@ async function recomputeDisputeVisionSummary(disputeId: string) {
         avgTamper,
         avgLabelConsistency: avgLabel,
         avgParcelMatch,
+        avgComparisonDiff,
         avgDuplicateReuse,
       } as Prisma.InputJsonValue,
       recommendation: {
@@ -519,6 +705,7 @@ export async function processPendingVisionAnalyses(options?: {
           id: job.evidence.id,
           disputeId: job.evidence.disputeId,
           captureStage: job.evidence.captureStage,
+          fileUrl: job.evidence.fileUrl,
           fileHash: job.evidence.fileHash,
           fileName: job.evidence.fileName,
           fileType: job.evidence.fileType,
