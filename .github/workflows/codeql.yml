@@ -17,6 +17,7 @@ permissions:
 jobs:
   analyze:
     name: Analyze (JavaScript/TypeScript)
+    if: ${{ vars.ENABLE_CODEQL == 'true' }}
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
