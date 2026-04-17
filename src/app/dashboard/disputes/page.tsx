@@ -177,12 +177,14 @@ export default async function DisputesPage({
                 <Settings className="h-5 w-5 text-[#444935] dark:text-[#9EA8CC]" />
               </Link>
             </div>
-            <Link
-              href="/dashboard/escrows/new"
-              className="rounded-full bg-[#C8F542] px-6 py-2.5 text-sm font-bold text-[#566E00] transition-transform active:scale-95"
-            >
-              Create Deal
-            </Link>
+            {!isAdmin ? (
+              <Link
+                href="/dashboard/escrows/new"
+                className="rounded-full bg-[#C8F542] px-6 py-2.5 text-sm font-bold text-[#566E00] transition-transform active:scale-95"
+              >
+                Create Deal
+              </Link>
+            ) : null}
           </div>
         </div>
       </nav>

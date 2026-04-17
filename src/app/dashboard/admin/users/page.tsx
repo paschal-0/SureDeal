@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { AccountState, AdminInvitationStatus, KycStatus, Prisma, UserRole } from "@prisma/client";
 import { Bell, ChevronLeft, ChevronRight, Filter, Search, Settings, Shield, UserPlus } from "lucide-react";
 import { EmptyStateCard } from "@/app/_components/empty-states";
+import { RoleScopedAdminShell } from "@/app/dashboard/admin/_components/role-shell";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { ADMIN_ROLES, hasAdminPermission, hasAdminRole } from "@/lib/rbac";
@@ -219,38 +220,24 @@ export default async function AdminUsersDirectoryPage({
   }).filter((value, idx, arr) => value >= 1 && value <= totalPages && arr.indexOf(value) === idx);
 
   return (
-    <div className="min-h-screen bg-[#F8FAF3] dark:bg-[#050813] dark:bg-[#0B1020] text-[#191C18] dark:text-[#EFF2EB]">
-      <div className="flex h-screen overflow-hidden">
-        <aside className="hidden h-full w-72 flex-col bg-[#F2F4ED] dark:bg-[#0B1227] dark:bg-[#11192B] py-8 md:flex">
-          <div className="mb-10 px-8">
-            <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#C8F542] text-[#566E00]">
-                <Shield className="h-5 w-5" />
-              </div>
-              <div>
-                <h1 className="font-headline text-2xl font-bold leading-none">SureDeal</h1>
-                <p className="mt-1 text-[10px] font-bold uppercase tracking-[0.2em] text-[#747963] dark:text-[#8B97B5]">Admin Console</p>
-              </div>
-            </div>
-          </div>
-          <nav className="flex-1 space-y-1 px-4">
-            <Link href="/dashboard/admin/users" className="flex items-center gap-3 rounded-full bg-[#C8F542] px-4 py-3 text-sm font-bold">
-              Identity Hub
-            </Link>
-            <Link href="/dashboard/admin/operations" className="flex items-center gap-3 px-4 py-3 text-sm text-[#191C18] dark:text-[#EFF2EB]/70">
-              System Health
-            </Link>
-          </nav>
-          <div className="mt-auto px-4">
-            {canManageInvitations ? (
-              <Link href="/dashboard/admin/users/invite" className="mb-6 flex w-full items-center justify-center rounded-full bg-[#4F6600] py-3 text-sm font-bold text-white">
-                Invite Admin
-              </Link>
-            ) : null}
-          </div>
-        </aside>
-
-        <main className="flex h-full flex-1 flex-col overflow-y-auto">
+    <RoleScopedAdminShell
+      role={session.user.role}
+      title="User Directory"
+      subtitle="Manage account roles, states, and invitation workflows."
+      activeHref="/dashboard/admin/users"
+      topActions={
+        canManageInvitations ? (
+          <Link
+            href="/dashboard/admin/users/invite"
+            className="inline-flex items-center gap-2 rounded-full bg-[#C8F542] px-4 py-2 text-sm font-bold text-[#566E00]"
+          >
+            <UserPlus className="h-4 w-4" />
+            Invite Admin
+          </Link>
+        ) : undefined
+      }
+    >
+      <div className="flex flex-1 flex-col overflow-y-auto">
           <header className="sticky top-0 z-40 flex items-center justify-between bg-[#F8FAF3] dark:bg-[#050813] dark:bg-[#0B1020]/70 px-6 py-4 backdrop-blur-2xl md:px-8">
             <div className="hidden items-center gap-6 lg:flex">
               <span className="text-sm font-medium text-[#191C18] dark:text-[#EFF2EB]/70">Directory</span>
@@ -524,9 +511,8 @@ export default async function AdminUsersDirectoryPage({
               </section>
             )}
           </div>
-        </main>
       </div>
-    </div>
+    </RoleScopedAdminShell>
   );
 }
 

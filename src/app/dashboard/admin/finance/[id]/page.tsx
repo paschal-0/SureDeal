@@ -15,6 +15,7 @@ import { db } from "@/lib/db";
 import { hasAdminPermission } from "@/lib/rbac";
 import { formatCurrency } from "@/lib/utils";
 import { EmptyStateCard } from "@/app/_components/empty-states";
+import { RoleScopedAdminShell } from "@/app/dashboard/admin/_components/role-shell";
 import { AdminFinanceExceptionActions } from "./exception-actions-client";
 
 function formatAmountWithDollar(amountInKobo: bigint | number, currency: string) {
@@ -192,7 +193,13 @@ export default async function AdminFinanceExceptionDetailPage({
   );
 
   return (
-    <div className="min-h-screen bg-[#F8FAF3] dark:bg-[#050813] text-[#191C18] dark:text-[#EFF2EB]">
+    <RoleScopedAdminShell
+      role={session.user.role}
+      title="Finance Exception Detail"
+      subtitle="Resolve transaction exceptions with full provider trace and compliance context."
+      activeHref="/dashboard/admin/finance"
+    >
+      <div className="min-h-screen bg-[#F8FAF3] dark:bg-[#050813] text-[#191C18] dark:text-[#EFF2EB]">
       <header className="sticky top-0 z-50 flex w-full items-center justify-between bg-[#F8FAF3] dark:bg-[#050813]/80 px-6 py-3 backdrop-blur-2xl">
         <div className="flex items-center gap-8">
           <span className="font-headline text-2xl font-bold">SureDeal</span>
@@ -432,7 +439,8 @@ export default async function AdminFinanceExceptionDetailPage({
           </div>
         </div>
       </main>
-    </div>
+      </div>
+    </RoleScopedAdminShell>
   );
 }
 

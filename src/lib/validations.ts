@@ -24,6 +24,13 @@ export const signUpSchema = z.object({
             /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/,
             "Password must contain uppercase, lowercase, and a number"
         ),
+    acceptTerms: z.literal(true, {
+        message: "You must accept the Terms of Service",
+    }),
+    acceptPrivacy: z.literal(true, {
+        message: "You must accept the Privacy Policy",
+    }),
+    policyVersion: z.string().trim().min(4).max(40).optional(),
 });
 
 export const signInSchema = z.object({
@@ -156,6 +163,44 @@ export const adminAssignDisputeSchema = z.object({
     assigneeId: z.string().min(1).max(191).nullable(),
 });
 
+export const adminBulkAssignDisputesSchema = z.object({
+    disputeIds: z.array(z.string().min(1)).min(1).max(100),
+    assigneeId: z.string().min(1).max(191).nullable(),
+});
+
+export const adminEscalateDisputeSchema = z.object({
+    disputeId: z.string().min(1),
+    level: z.enum(["L1", "L2", "LEGAL_OPS"]),
+    reason: z
+        .string()
+        .trim()
+        .min(12, "Escalation reason must be at least 12 characters")
+        .max(5000),
+});
+
+export const adminDisputeSecondaryReviewSchema = z.object({
+    disputeId: z.string().min(1),
+    decision: z.enum(["APPROVE", "BLOCK"]),
+    note: z
+        .string()
+        .trim()
+        .min(8, "Secondary review note must be at least 8 characters")
+        .max(5000),
+});
+
+export const adminDisputeChecklistSchema = z.object({
+    disputeId: z.string().min(1),
+    timelineIntegrity: z.boolean(),
+    evidenceCompleteness: z.boolean(),
+    kycStatusVerified: z.boolean(),
+    payoutHoldChecked: z.boolean(),
+    note: z.string().trim().max(1000).optional(),
+});
+
+export const adminAutoRouteDisputesSchema = z.object({
+    disputeIds: z.array(z.string().min(1)).min(1).max(100),
+});
+
 export const createDisputeMessageSchema = z.object({
     disputeId: z.string().min(1),
     message: z
@@ -253,6 +298,7 @@ export const adminAcceptInvitationSchema = z
 export const updateProfileSchema = z
     .object({
         name: z.string().min(2).max(100).optional(),
+        bio: z.string().max(2000).optional(),
         phone: z
             .string()
             .regex(/^(\+234|0)[789]\d{9}$/, "Invalid Nigerian phone number")
@@ -323,6 +369,11 @@ export type CreateEscrowNoteInput = z.infer<typeof createEscrowNoteSchema>;
 export type ResolveDisputeInput = z.infer<typeof resolveDisputeSchema>;
 export type AdminUpdateDisputeStatusInput = z.infer<typeof adminUpdateDisputeStatusSchema>;
 export type AdminAssignDisputeInput = z.infer<typeof adminAssignDisputeSchema>;
+export type AdminBulkAssignDisputesInput = z.infer<typeof adminBulkAssignDisputesSchema>;
+export type AdminEscalateDisputeInput = z.infer<typeof adminEscalateDisputeSchema>;
+export type AdminDisputeSecondaryReviewInput = z.infer<typeof adminDisputeSecondaryReviewSchema>;
+export type AdminDisputeChecklistInput = z.infer<typeof adminDisputeChecklistSchema>;
+export type AdminAutoRouteDisputesInput = z.infer<typeof adminAutoRouteDisputesSchema>;
 export type AdminUpdateKycInput = z.infer<typeof adminUpdateKycSchema>;
 export type StartKycSessionInput = z.infer<typeof startKycSessionSchema>;
 export type AdminUpdateUserRoleInput = z.infer<typeof adminUpdateUserRoleSchema>;

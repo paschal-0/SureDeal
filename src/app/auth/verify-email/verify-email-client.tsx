@@ -300,7 +300,7 @@ export function VerifyEmailClient({
         <div className="mt-8 text-center">
           <p className="text-sm font-medium text-[#444935] dark:text-[#9EA8CC]">
             Having trouble?{" "}
-            <Link className="font-bold text-[#006C52] hover:underline" href="#">
+            <Link className="font-bold text-[#006C52] hover:underline" href="/help">
               Contact Support
             </Link>
           </p>

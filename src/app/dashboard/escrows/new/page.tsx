@@ -29,7 +29,8 @@ const categoryOptions = [
 const inputBaseClass =
   "w-full rounded-full border-none bg-[#EDEFE8] dark:bg-[#111A42] px-5 py-4 text-[#191C18] dark:text-[#EFF2EB] placeholder:text-[#747963] dark:text-[#8B97B5] focus:ring-2 focus:ring-[#C8F542]";
 
-const ESCROW_DRAFT_STORAGE_KEY = "suredeal_new_escrow_draft_v1";
+const ESCROW_DRAFT_STORAGE_KEY = "suredeal_new_escrow_draft_v2";
+const ESCROW_DRAFT_TTL_MS = 2 * 60 * 60 * 1000;
 
 function toIsoStartOfDay(dateValue: string) {
   const parsed = new Date(`${dateValue}T00:00:00.000Z`);
@@ -67,7 +68,6 @@ export default function NewEscrowPage() {
     amount: "",
     inspectionPeriod: 5,
     deliveryDeadline: "",
-    splitFee: false,
   });
   const [verifyLoading, setVerifyLoading] = useState(false);
   const [kycStatus, setKycStatus] = useState<string | null>(null);
@@ -91,13 +91,24 @@ export default function NewEscrowPage() {
   );
 
   useEffect(() => {
-    const raw = window.localStorage.getItem(ESCROW_DRAFT_STORAGE_KEY);
+    const raw = window.sessionStorage.getItem(ESCROW_DRAFT_STORAGE_KEY);
     if (!raw) return;
 
     try {
       const parsed = JSON.parse(raw) as {
+        savedAt?: string;
         form?: Partial<typeof form>;
       };
+      const savedAtMs =
+        typeof parsed.savedAt === "string" ? Date.parse(parsed.savedAt) : Number.NaN;
+      if (
+        !Number.isFinite(savedAtMs) ||
+        Date.now() - savedAtMs > ESCROW_DRAFT_TTL_MS
+      ) {
+        window.sessionStorage.removeItem(ESCROW_DRAFT_STORAGE_KEY);
+        setDraftMessage("Previous draft expired and was cleared.");
+        return;
+      }
       if (parsed.form) {
         setForm((prev) => ({ ...prev, ...parsed.form }));
         setDraftMessage("Loaded saved draft.");
@@ -127,8 +138,8 @@ export default function NewEscrowPage() {
       form,
       savedAt: new Date().toISOString(),
     };
-    window.localStorage.setItem(ESCROW_DRAFT_STORAGE_KEY, JSON.stringify(payload));
-    setDraftMessage("Draft saved locally on this device.");
+    window.sessionStorage.setItem(ESCROW_DRAFT_STORAGE_KEY, JSON.stringify(payload));
+    setDraftMessage("Draft saved for this browser session (expires in 2 hours).");
     setError("");
     setWarning("");
     setSuccess("");
@@ -155,6 +166,7 @@ export default function NewEscrowPage() {
         body: JSON.stringify({
           email,
           initiatorRole: form.initiatorRole,
+          amountNgn: Number.isFinite(amountValue) ? amountValue : undefined,
         }),
       });
       const payload = await response.json();
@@ -166,22 +178,15 @@ export default function NewEscrowPage() {
         return;
       }
 
-      if (payload.exists && payload.canProceed) {
+      if (payload.canProceed) {
         setVerifyMessage({
           tone: "success",
           text: payload.message || "Counterparty account verified.",
         });
-      } else if (payload.exists && !payload.canProceed) {
-        setVerifyMessage({
-          tone: "error",
-          text: payload.message || "Counterparty account is not eligible for escrow.",
-        });
       } else {
         setVerifyMessage({
-          tone: "warning",
-          text:
-            payload.message ||
-            "No account found. An invite will be generated when escrow is submitted.",
+          tone: "error",
+          text: payload.message || "Counterparty is not currently eligible for escrow.",
         });
       }
     } catch {
@@ -222,7 +227,6 @@ export default function NewEscrowPage() {
           deliveryDeadline: form.deliveryDeadline
             ? toIsoStartOfDay(form.deliveryDeadline)
             : undefined,
-          splitFee: form.splitFee,
         }),
       });
 
@@ -249,7 +253,7 @@ export default function NewEscrowPage() {
         return;
       }
 
-      window.localStorage.removeItem(ESCROW_DRAFT_STORAGE_KEY);
+      window.sessionStorage.removeItem(ESCROW_DRAFT_STORAGE_KEY);
       router.push(`/dashboard/escrows/${data.escrow.id}`);
     } catch {
       setError("Something went wrong. Please try again.");
@@ -568,17 +572,9 @@ export default function NewEscrowPage() {
                 <p className="text-sm font-semibold text-[#191C18] dark:text-[#EFF2EB]">
                   Estimated platform fee: {formatNaira(estimatedFeeNgn)}
                 </p>
-                <label className="mt-3 inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-[#444935] dark:text-[#9EA8CC]">
-                  <input
-                    type="checkbox"
-                    checked={form.splitFee}
-                    onChange={(e) =>
-                      setForm((prev) => ({ ...prev, splitFee: e.target.checked }))
-                    }
-                    className="h-4 w-4 rounded border-[#C4C9AF] text-[#4F6600] focus:ring-[#C8F542]"
-                  />
-                  Split platform fee equally between both parties
-                </label>
+                <p className="mt-3 text-xs font-medium text-[#444935] dark:text-[#9EA8CC]">
+                  Platform fee allocation follows current payout policy and is finalized at funding.
+                </p>
               </div>
             </div>
           </section>
@@ -636,6 +632,9 @@ export default function NewEscrowPage() {
               Save Draft
             </button>
           </div>
+          <p className="text-xs text-[#444935] dark:text-[#9EA8CC]">
+            Drafts are kept only in this browser session and auto-expire after 2 hours.
+          </p>
         </form>
       </main>
 
@@ -645,13 +644,13 @@ export default function NewEscrowPage() {
           <p className="mt-2 text-sm text-[#444935] dark:text-[#9EA8CC]">Precision engineered escrow solutions.</p>
         </div>
         <div className="flex gap-8 text-sm font-semibold text-[#191C18] dark:text-[#EFF2EB]/70">
-          <Link href="#" className="hover:text-[#006C52]">
+          <Link href="/legal/terms" className="hover:text-[#006C52]">
             Security Protocol
           </Link>
-          <Link href="#" className="hover:text-[#006C52]">
+          <Link href="/help" className="hover:text-[#006C52]">
             API Reference
           </Link>
-          <Link href="#" className="hover:text-[#006C52]">
+          <Link href="/legal/privacy" className="hover:text-[#006C52]">
             Legal Vault
           </Link>
         </div>

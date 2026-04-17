@@ -1,11 +1,11 @@
-import { Prisma } from "@prisma/client";
+import { Prisma, Transaction } from "@prisma/client";
 import { db } from "./db";
 import { decryptNullable } from "./encryption";
 import { settleEscrowFromTransferWebhook } from "./escrow-engine";
 import { logger } from "./logger";
 import { sendOpsAlert } from "./ops-alert";
 import { createTransferRecipient, initiateTransfer, verifyTransfer } from "./payments";
-import { getPayoutMaxRetryAttempts } from "./payout-policy";
+import { getPayoutMaxRetryAttempts, getRequiredPayoutApprovals } from "./payout-policy";
 import { generateReference } from "./utils";
 
 type PayoutOrchestrationStatus =
@@ -66,80 +66,183 @@ function nextRetryAtIso(attempt: number, now: Date) {
   return new Date(now.getTime() + retryDelayMs(attempt)).toISOString();
 }
 
+export interface PayoutApprovalResult {
+  payout: Transaction;
+  dispatched: boolean;
+  approvalCount: number;
+  requiredApprovals: number;
+  approvalsRemaining: number;
+}
+
 export async function approveAndDispatchQueuedPayout(params: {
   payoutTransactionId: string;
   approverId: string;
   note?: string;
-}) {
-  const payout = await db.transaction.findUnique({
-    where: { id: params.payoutTransactionId },
-    include: {
-      escrow: {
-        include: {
-          seller: {
-            select: {
-              name: true,
-              bankCode: true,
-              bankAccountNo: true,
+}): Promise<PayoutApprovalResult> {
+  const approvalStage = await db.$transaction(async (tx) => {
+    const payout = await tx.transaction.findUnique({
+      where: { id: params.payoutTransactionId },
+      include: {
+        payoutApprovals: {
+          select: { approverId: true },
+          orderBy: { createdAt: "asc" },
+        },
+        escrow: {
+          include: {
+            seller: {
+              select: {
+                name: true,
+                bankCode: true,
+                bankAccountNo: true,
+              },
             },
           },
         },
       },
-    },
+    });
+
+    if (!payout || payout.type !== "PAYOUT") {
+      throw new Error("Queued payout transaction not found.");
+    }
+
+    if (!payout.escrow) {
+      throw new Error("Escrow context missing for payout.");
+    }
+
+    const metadata = toMetadataObject(payout.metadata);
+    const status = getStatus(metadata);
+    if (status !== "AWAITING_APPROVAL") {
+      throw new Error("Payout is not awaiting approval.");
+    }
+
+    const initiatedById =
+      typeof metadata.initiatedById === "string" ? metadata.initiatedById : undefined;
+    if (initiatedById && initiatedById === params.approverId) {
+      throw new Error("Maker-checker violation: approver must differ from initiator.");
+    }
+
+    const alreadyApproved = payout.payoutApprovals.some(
+      (approval) => approval.approverId === params.approverId
+    );
+    if (alreadyApproved) {
+      throw new Error("Approver already approved this payout.");
+    }
+
+    await tx.payoutApproval.create({
+      data: {
+        transactionId: payout.id,
+        approverId: params.approverId,
+        note: params.note,
+      },
+    });
+
+    const approvals = await tx.payoutApproval.findMany({
+      where: { transactionId: payout.id },
+      select: { approverId: true },
+      orderBy: { createdAt: "asc" },
+    });
+
+    const approvalCount = approvals.length;
+    const requiredApprovals = Math.max(
+      1,
+      asNumber(metadata.requiredApprovals, getRequiredPayoutApprovals(payout.amount))
+    );
+    const approverIds = [...new Set(approvals.map((entry) => entry.approverId))];
+    const nextMetadata = {
+      ...metadata,
+      requiredApprovals,
+      approvalCount,
+      approverIds,
+      lastApprovalAt: new Date().toISOString(),
+      lastApproverId: params.approverId,
+      approvalNote: params.note,
+    };
+
+    if (approvalCount < requiredApprovals) {
+      const queued = await tx.transaction.update({
+        where: { id: payout.id },
+        data: {
+          metadata: {
+            ...nextMetadata,
+            orchestrationStatus: "AWAITING_APPROVAL",
+          },
+        },
+      });
+
+      return {
+        mode: "awaiting" as const,
+        payout: queued,
+        escrowTitle: payout.escrow.title,
+        seller: payout.escrow.seller,
+        requiredApprovals,
+        approvalCount,
+      };
+    }
+
+    const releaseReady = await tx.transaction.update({
+      where: { id: payout.id },
+      data: {
+        metadata: {
+          ...nextMetadata,
+          orchestrationStatus: "QUEUED",
+          approvedAt: new Date().toISOString(),
+          approvedById: params.approverId,
+        },
+      },
+    });
+
+    return {
+      mode: "dispatch" as const,
+      payout: releaseReady,
+      escrowTitle: payout.escrow.title,
+      seller: payout.escrow.seller,
+      requiredApprovals,
+      approvalCount,
+    };
   });
 
-  if (!payout || payout.type !== "PAYOUT") {
-    throw new Error("Queued payout transaction not found.");
+  if (approvalStage.mode === "awaiting") {
+    return {
+      payout: approvalStage.payout,
+      dispatched: false,
+      approvalCount: approvalStage.approvalCount,
+      requiredApprovals: approvalStage.requiredApprovals,
+      approvalsRemaining: Math.max(
+        0,
+        approvalStage.requiredApprovals - approvalStage.approvalCount
+      ),
+    };
   }
 
-  if (!payout.escrow) {
-    throw new Error("Escrow context missing for payout.");
-  }
-
-  const metadata = toMetadataObject(payout.metadata);
-  const initiatedById =
-    typeof metadata.initiatedById === "string" ? metadata.initiatedById : undefined;
-  if (initiatedById && initiatedById === params.approverId) {
-    throw new Error("Maker-checker violation: approver must differ from initiator.");
-  }
-
-  const status = getStatus(metadata);
-  if (status !== "AWAITING_APPROVAL") {
-    throw new Error("Payout is not awaiting approval.");
-  }
-
-  const seller = payout.escrow.seller;
-  const sellerBankAccountNo = decryptNullable(seller.bankAccountNo);
-  if (!seller.bankCode || !sellerBankAccountNo) {
+  const sellerBankAccountNo = decryptNullable(approvalStage.seller.bankAccountNo);
+  if (!approvalStage.seller.bankCode || !sellerBankAccountNo) {
     throw new Error("Seller payout details are incomplete.");
   }
 
   const recipientCode = await createTransferRecipient({
-    name: seller.name || "SureDeal Seller",
+    name: approvalStage.seller.name || "SureDeal Seller",
     accountNumber: sellerBankAccountNo,
-    bankCode: seller.bankCode,
+    bankCode: approvalStage.seller.bankCode,
   });
 
   const payoutReference = generateReference("PAYOUT");
   const transfer = await initiateTransfer({
     recipientCode,
-    amount: Number(payout.amount),
+    amount: Number(approvalStage.payout.amount),
     reference: payoutReference,
-    reason: `Escrow payout for ${payout.escrow.title}`,
+    reason: `Escrow payout for ${approvalStage.escrowTitle}`,
   });
 
   const transferCompleted = transfer.status === "success";
+  const metadata = toMetadataObject(approvalStage.payout.metadata);
   const updated = await db.transaction.update({
-    where: { id: payout.id },
+    where: { id: approvalStage.payout.id },
     data: {
       externalRef: transfer.reference,
       status: transferCompleted ? "COMPLETED" : "PENDING",
       metadata: {
         ...metadata,
         orchestrationStatus: transferCompleted ? "COMPLETED" : "QUEUED",
-        approvedById: params.approverId,
-        approvedAt: new Date().toISOString(),
-        approvalNote: params.note,
         attempts: asNumber(metadata.attempts, 0),
         transferCode: transfer.transferCode,
         recipientCode,
@@ -151,7 +254,13 @@ export async function approveAndDispatchQueuedPayout(params: {
     await settleEscrowFromTransferWebhook(transfer.reference);
   }
 
-  return updated;
+  return {
+    payout: updated,
+    dispatched: true,
+    approvalCount: approvalStage.approvalCount,
+    requiredApprovals: approvalStage.requiredApprovals,
+    approvalsRemaining: 0,
+  };
 }
 
 export async function processPayoutOrchestrationQueue(options?: {

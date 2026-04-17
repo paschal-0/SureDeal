@@ -6,9 +6,12 @@
  */
 
 import {
+    DisputeEscalationLevel,
     DisputeEventType,
     DisputeMessageAuthorRole,
+    DisputePriority,
     DisputeReason,
+    DisputeReviewState,
     DisputeStatus,
     EscrowCategory,
     EscrowInitiatorRole,
@@ -39,11 +42,14 @@ import {
     initiateRefund,
     initiateTransfer,
 } from "./payments";
-import { isPayoutExecutionFrozen, shouldRequirePayoutApproval } from "./payout-policy";
+import { getRequiredPayoutApprovals, isPayoutExecutionFrozen } from "./payout-policy";
+import { hasAdminPermission } from "./rbac";
 import { RiskBlockedError, runRiskAssessment } from "./risk-engine";
 import { calculateFee, generateReference } from "./utils";
 
 const ESCROW_INVITE_EXPIRY_HOURS = 72;
+const SENIOR_REVIEW_ESCROW_AMOUNT_KOBO = BigInt(100_000_000); // NGN 1,000,000
+const SECONDARY_REVIEW_ESCROW_AMOUNT_KOBO = BigInt(200_000_000); // NGN 2,000,000
 
 // ============================================================
 // STATE MACHINE DEFINITION
@@ -80,6 +86,84 @@ export function isValidTransition(from: EscrowStatus, to: EscrowStatus): boolean
  */
 export function isTerminalState(status: EscrowStatus): boolean {
     return VALID_TRANSITIONS[status]?.length === 0;
+}
+
+function computeDisputePriority(params: {
+    reason: DisputeReason;
+    riskLevel: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
+    riskScore: number;
+    escrowAmountKobo: bigint;
+}): DisputePriority {
+    if (
+        params.reason === "FRAUD" ||
+        params.riskLevel === "CRITICAL" ||
+        params.riskScore >= 85 ||
+        params.escrowAmountKobo >= SECONDARY_REVIEW_ESCROW_AMOUNT_KOBO
+    ) {
+        return "CRITICAL";
+    }
+    if (
+        params.riskLevel === "HIGH" ||
+        params.riskScore >= 70 ||
+        params.escrowAmountKobo >= SENIOR_REVIEW_ESCROW_AMOUNT_KOBO
+    ) {
+        return "HIGH";
+    }
+    if (params.riskLevel === "MEDIUM" || params.riskScore >= 45) {
+        return "MEDIUM";
+    }
+    return "LOW";
+}
+
+function shouldRequireSecondaryReview(params: {
+    reason: DisputeReason;
+    riskLevel: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
+    riskScore: number;
+    escrowAmountKobo: bigint;
+    reopenedCount: number;
+}): boolean {
+    return (
+        params.reopenedCount > 0 ||
+        params.reason === "FRAUD" ||
+        params.riskLevel === "CRITICAL" ||
+        params.riskScore >= 80 ||
+        params.escrowAmountKobo >= SECONDARY_REVIEW_ESCROW_AMOUNT_KOBO
+    );
+}
+
+function nextReviewState(params: {
+    requiresSecondaryReview: boolean;
+    checklistCompletedAt: Date | null;
+    secondaryReviewDecision: string | null;
+}): DisputeReviewState {
+    if (params.secondaryReviewDecision === "BLOCK") {
+        return "BLOCKED";
+    }
+    if (params.requiresSecondaryReview && params.secondaryReviewDecision !== "APPROVE") {
+        return "PENDING_SECONDARY_REVIEW";
+    }
+    if (params.checklistCompletedAt) {
+        return "READY_FOR_FINAL_DECISION";
+    }
+    return "BLOCKED";
+}
+
+function computeAutoEscalationLevel(params: {
+    priority: DisputePriority;
+    reason: DisputeReason;
+    queueTier: string;
+}): DisputeEscalationLevel {
+    if (
+        params.priority === "CRITICAL" ||
+        params.reason === "FRAUD" ||
+        params.queueTier === "SENIOR_REVIEW"
+    ) {
+        return "L2";
+    }
+    if (params.priority === "HIGH") {
+        return "L1";
+    }
+    return "NONE";
 }
 
 // ============================================================
@@ -760,6 +844,63 @@ async function appendDisputeEventTx(params: {
     });
 }
 
+async function pickAutoAssigneeIdTx(params: {
+    tx: Prisma.TransactionClient;
+    seniorOnly: boolean;
+}) {
+    const admins = await params.tx.user.findMany({
+        where: {
+            role: { in: ["TRUST_ADMIN", "SUPER_ADMIN", "ADMIN"] },
+            accountState: "ACTIVE",
+        },
+        select: {
+            id: true,
+            role: true,
+        },
+    });
+
+    if (admins.length === 0) {
+        return null;
+    }
+
+    const seniorPool = admins.filter((admin) => admin.role === "SUPER_ADMIN" || admin.role === "ADMIN");
+    const candidatePool = params.seniorOnly
+        ? seniorPool.length > 0
+            ? seniorPool
+            : admins
+        : admins;
+    const candidateIds = candidatePool.map((admin) => admin.id);
+    if (candidateIds.length === 0) {
+        return null;
+    }
+
+    const workloads = await params.tx.dispute.groupBy({
+        by: ["assignedAdminId"],
+        where: {
+            assignedAdminId: { in: candidateIds },
+            status: { in: ["OPEN", "UNDER_REVIEW", "EVIDENCE_REQUESTED", "ESCALATED"] },
+        },
+        _count: { _all: true },
+    });
+    const loadMap = new Map<string, number>(
+        workloads
+            .filter((row): row is typeof row & { assignedAdminId: string } => Boolean(row.assignedAdminId))
+            .map((row) => [row.assignedAdminId, row._count._all])
+    );
+
+    let selectedId: string | null = null;
+    let selectedLoad = Number.MAX_SAFE_INTEGER;
+    for (const candidate of candidateIds.sort()) {
+        const load = loadMap.get(candidate) ?? 0;
+        if (load < selectedLoad) {
+            selectedLoad = load;
+            selectedId = candidate;
+        }
+    }
+
+    return selectedId;
+}
+
 export async function openDisputeAtomically(params: {
     escrowId: string;
     openedById: string;
@@ -863,23 +1004,68 @@ export async function openDisputeAtomically(params: {
             counterpartyPriorDisputes,
             counterpartyKycVerified: counterparty?.kycStatus === "VERIFIED",
         });
+        const priority = computeDisputePriority({
+            reason: params.reason,
+            riskLevel: risk.level,
+            riskScore: risk.score,
+            escrowAmountKobo: escrow.amount,
+        });
+        const requiresSecondaryReview = shouldRequireSecondaryReview({
+            reason: params.reason,
+            riskLevel: risk.level,
+            riskScore: risk.score,
+            escrowAmountKobo: escrow.amount,
+            reopenedCount: 0,
+        });
+        const reviewState = nextReviewState({
+            requiresSecondaryReview,
+            checklistCompletedAt: null,
+            secondaryReviewDecision: null,
+        });
+        const escalationLevel = computeAutoEscalationLevel({
+            priority,
+            reason: params.reason,
+            queueTier: risk.queueTier,
+        });
+        const autoRouteToSenior =
+            params.reason === "FRAUD" ||
+            priority === "CRITICAL" ||
+            risk.queueTier === "SENIOR_REVIEW" ||
+            escrow.amount >= SENIOR_REVIEW_ESCROW_AMOUNT_KOBO;
+        const autoAssigneeId = await pickAutoAssigneeIdTx({
+            tx,
+            seniorOnly: autoRouteToSenior,
+        });
+        const assignedAt = autoAssigneeId ? openedAt : null;
 
         const dispute = await tx.dispute.create({
             data: {
                 escrowId: params.escrowId,
                 openedById: params.openedById,
+                assignedAdminId: autoAssigneeId,
+                assignedAt,
+                priority,
                 reason: params.reason,
                 description: params.description,
                 riskScore: risk.score,
                 riskLevel: risk.level,
                 playbookKey: playbook.key,
                 queueTier: risk.queueTier,
+                escalationLevel,
+                escalatedAt: escalationLevel !== "NONE" ? openedAt : null,
+                escalationReason:
+                    escalationLevel !== "NONE"
+                        ? "Auto-routed by trust policy (risk/amount/reason)."
+                        : null,
+                reviewState,
+                requiresSecondaryReview,
                 evidenceChecklist: checklist as unknown as Prisma.InputJsonValue,
                 evidenceScore: 0,
                 firstResponseDueAt: sla.firstResponseDueAt,
                 evidenceDueAt: sla.evidenceDueAt,
                 resolutionDueAt: sla.resolutionDueAt,
                 lastPartyResponseAt: openedAt,
+                firstAdminResponseAt: autoAssigneeId ? openedAt : null,
                 metadata: {
                     queue: risk.queueTier === "SENIOR_REVIEW" ? "senior_queue" : "trust_triage",
                     openedAt: sla.openedAt.toISOString(),
@@ -893,10 +1079,18 @@ export async function openDisputeAtomically(params: {
                         level: risk.level,
                         factors: risk.factors,
                     },
+                    reviewState,
+                    requiresSecondaryReview,
+                    escalationLevel,
+                    autoAssignment: {
+                        enabled: true,
+                        seniorOnly: autoRouteToSenior,
+                        assigneeId: autoAssigneeId,
+                    },
                     auditChecklist: {
                         evidenceCollected: false,
                         partiesNotified: true,
-                        adminAssigned: false,
+                        adminAssigned: Boolean(autoAssigneeId),
                         outcomeCommunicated: false,
                     },
                 },
@@ -938,6 +1132,20 @@ export async function openDisputeAtomically(params: {
                 queueTier: risk.queueTier,
             } as Prisma.InputJsonValue,
         });
+
+        if (autoAssigneeId) {
+            await appendDisputeEventTx({
+                tx,
+                disputeId: dispute.id,
+                eventType: "STATUS_CHANGED",
+                title: "Case auto-assigned",
+                detail: "Auto-routing policy selected initial owner.",
+                metadata: {
+                    assigneeId: autoAssigneeId,
+                    seniorOnly: autoRouteToSenior,
+                } as Prisma.InputJsonValue,
+            });
+        }
 
         await tx.escrowStatusHistory.create({
             data: {
@@ -1059,7 +1267,8 @@ export async function initiateEscrowPayout(
         throw new Error("Payout execution is temporarily frozen pending reconciliation review.");
     }
 
-    if (shouldRequirePayoutApproval(payoutAmount)) {
+    const requiredApprovals = getRequiredPayoutApprovals(payoutAmount);
+    if (requiredApprovals > 0) {
         const queuedApprovalTransaction = await db.transaction.create({
             data: {
                 escrowId: escrow.id,
@@ -1073,6 +1282,10 @@ export async function initiateEscrowPayout(
                 metadata: {
                     orchestrationStatus: "AWAITING_APPROVAL",
                     approvalRequired: true,
+                    requiredApprovals,
+                    approvalCount: 0,
+                    approverIds: [],
+                    initiatedById: options?.initiatedById || escrow.buyerId,
                     attempts: 0,
                     initiatedAt: new Date().toISOString(),
                 },
@@ -1546,6 +1759,7 @@ export async function updateDisputeStatusByAdmin(params: {
                 select: {
                     id: true,
                     title: true,
+                    amount: true,
                     buyerId: true,
                     sellerId: true,
                 },
@@ -1586,7 +1800,28 @@ export async function updateDisputeStatusByAdmin(params: {
                 status: params.status,
                 adminNotes: params.notes,
                 queueTier: params.status === "ESCALATED" ? "SENIOR_REVIEW" : dispute.queueTier,
+                escalationLevel:
+                    params.status === "ESCALATED"
+                        ? dispute.escalationLevel === "NONE"
+                            ? "L1"
+                            : dispute.escalationLevel
+                        : dispute.escalationLevel,
+                escalatedById: params.status === "ESCALATED" ? params.adminId : dispute.escalatedById,
+                escalatedAt: params.status === "ESCALATED" ? now : dispute.escalatedAt,
+                escalationReason:
+                    params.status === "ESCALATED"
+                        ? params.notes?.trim() || "Escalated for priority trust handling."
+                        : dispute.escalationReason,
+                reviewState:
+                    params.status === "ESCALATED"
+                        ? nextReviewState({
+                              requiresSecondaryReview: dispute.requiresSecondaryReview,
+                              checklistCompletedAt: dispute.checklistCompletedAt,
+                              secondaryReviewDecision: dispute.secondaryReviewDecision,
+                          })
+                        : dispute.reviewState,
                 lastAdminResponseAt: now,
+                firstAdminResponseAt: dispute.firstAdminResponseAt ?? now,
                 evidenceDueAt:
                     params.status === "EVIDENCE_REQUESTED"
                         ? new Date(now.getTime() + 48 * 60 * 60 * 1000)
@@ -1696,6 +1931,422 @@ export async function updateDisputeStatusByAdmin(params: {
     return updatedDispute;
 }
 
+export async function bulkAssignDisputesByAdmin(params: {
+    disputeIds: string[];
+    assigneeId: string | null;
+    adminId: string;
+}) {
+    const uniqueIds = [...new Set(params.disputeIds.filter((id) => id.trim().length > 0))];
+    if (uniqueIds.length === 0) {
+        throw new Error("At least one dispute id is required.");
+    }
+
+    let assignee:
+        | {
+              id: string;
+              role: string;
+          }
+        | null = null;
+
+    if (params.assigneeId) {
+        assignee = await db.user.findUnique({
+            where: { id: params.assigneeId },
+            select: { id: true, role: true },
+        });
+        if (!assignee || !hasAdminPermission(assignee.role, "DISPUTE_MANAGE")) {
+            throw new Error("Assignee must be an admin with DISPUTE_MANAGE permission.");
+        }
+    }
+
+    const now = new Date();
+    const affected = await db.$transaction(async (tx) => {
+        const disputes = await tx.dispute.findMany({
+            where: { id: { in: uniqueIds } },
+            select: {
+                id: true,
+                status: true,
+                assignedAdminId: true,
+                firstAdminResponseAt: true,
+            },
+        });
+
+        const openStatuses: DisputeStatus[] = ["OPEN", "UNDER_REVIEW", "EVIDENCE_REQUESTED", "ESCALATED"];
+        const eligible = disputes.filter((dispute) => openStatuses.includes(dispute.status));
+        for (const dispute of eligible) {
+            await tx.dispute.update({
+                where: { id: dispute.id },
+                data: {
+                    assignedAdminId: assignee?.id ?? null,
+                    assignedAt: assignee ? now : null,
+                    lastAdminResponseAt: assignee ? now : undefined,
+                    firstAdminResponseAt:
+                        assignee && !dispute.firstAdminResponseAt
+                            ? now
+                            : dispute.firstAdminResponseAt,
+                },
+            });
+
+            await appendDisputeEventTx({
+                tx,
+                disputeId: dispute.id,
+                actorId: params.adminId,
+                eventType: "STATUS_CHANGED",
+                title: assignee ? "Case assigned" : "Case unassigned",
+                detail: assignee
+                    ? `Assigned to ${assignee.id}.`
+                    : "Removed current assignee.",
+                metadata: {
+                    previousAssigneeId: dispute.assignedAdminId,
+                    nextAssigneeId: assignee?.id ?? null,
+                } as Prisma.InputJsonValue,
+            });
+        }
+
+        return eligible.length;
+    });
+
+    return {
+        assignedToId: assignee?.id ?? null,
+        affectedCount: affected,
+    };
+}
+
+export async function escalateDisputeByAdmin(params: {
+    disputeId: string;
+    level: "L1" | "L2" | "LEGAL_OPS";
+    reason: string;
+    adminId: string;
+}) {
+    const reason = params.reason.trim();
+    if (reason.length < 12) {
+        throw new Error("Escalation reason must be at least 12 characters.");
+    }
+
+    const dispute = await db.dispute.findUnique({
+        where: { id: params.disputeId },
+        include: {
+            escrow: {
+                select: {
+                    id: true,
+                    title: true,
+                    buyerId: true,
+                    sellerId: true,
+                    amount: true,
+                },
+            },
+        },
+    });
+    if (!dispute) {
+        throw new Error("Dispute not found.");
+    }
+
+    const openStatuses: DisputeStatus[] = ["OPEN", "UNDER_REVIEW", "EVIDENCE_REQUESTED", "ESCALATED"];
+    if (!openStatuses.includes(dispute.status)) {
+        throw new Error(`Dispute cannot be escalated from status ${dispute.status}.`);
+    }
+
+    const levelRank: Record<DisputeEscalationLevel, number> = {
+        NONE: 0,
+        L1: 1,
+        L2: 2,
+        LEGAL_OPS: 3,
+    };
+    if (levelRank[params.level] <= levelRank[dispute.escalationLevel]) {
+        throw new Error("Escalation level must move forward.");
+    }
+
+    const now = new Date();
+    const requiresSecondaryReview =
+        dispute.requiresSecondaryReview || params.level === "L2" || params.level === "LEGAL_OPS";
+    const reviewState = nextReviewState({
+        requiresSecondaryReview,
+        checklistCompletedAt: dispute.checklistCompletedAt,
+        secondaryReviewDecision: dispute.secondaryReviewDecision,
+    });
+    const priority: DisputePriority =
+        params.level === "LEGAL_OPS" ? "CRITICAL" : dispute.priority === "CRITICAL" ? "CRITICAL" : "HIGH";
+    const previousMetadata = jsonRecord(dispute.metadata);
+
+    const updated = await db.$transaction(async (tx) => {
+        const next = await tx.dispute.update({
+            where: { id: dispute.id },
+            data: {
+                status: "ESCALATED",
+                queueTier: params.level === "L1" ? dispute.queueTier : "SENIOR_REVIEW",
+                escalationLevel: params.level,
+                escalationReason: reason,
+                escalatedAt: now,
+                escalatedById: params.adminId,
+                reviewState,
+                priority,
+                requiresSecondaryReview,
+                adminNotes: reason,
+                lastAdminResponseAt: now,
+                firstAdminResponseAt: dispute.firstAdminResponseAt ?? now,
+                metadata: {
+                    ...previousMetadata,
+                    escalation: {
+                        level: params.level,
+                        reason,
+                        escalatedById: params.adminId,
+                        escalatedAt: now.toISOString(),
+                    },
+                    reviewState,
+                    requiresSecondaryReview,
+                } as Prisma.InputJsonValue,
+            },
+        });
+
+        await appendDisputeEventTx({
+            tx,
+            disputeId: dispute.id,
+            actorId: params.adminId,
+            eventType: "ESCALATED",
+            title: `Escalated to ${params.level}`,
+            detail: reason,
+            metadata: {
+                previousLevel: dispute.escalationLevel,
+                nextLevel: params.level,
+                reviewState,
+            } as Prisma.InputJsonValue,
+        });
+
+        await tx.disputeMessage.create({
+            data: {
+                disputeId: dispute.id,
+                authorId: params.adminId,
+                authorRole: "ADMIN",
+                message: reason,
+                metadata: {
+                    kind: "escalation_note",
+                    level: params.level,
+                } as Prisma.InputJsonValue,
+            },
+        });
+
+        return next;
+    });
+
+    await notifyUsers([
+        {
+            userId: dispute.escrow.buyerId,
+            type: "SYSTEM",
+            title: "Dispute escalated",
+            message: `Your dispute for "${dispute.escrow.title}" was escalated (${params.level}) for deeper review.`,
+            link: `/dashboard/escrows/${dispute.escrow.id}`,
+            metadata: {
+                disputeId: dispute.id,
+                escalationLevel: params.level,
+            },
+        },
+        {
+            userId: dispute.escrow.sellerId,
+            type: "SYSTEM",
+            title: "Dispute escalated",
+            message: `Your dispute for "${dispute.escrow.title}" was escalated (${params.level}) for deeper review.`,
+            link: `/dashboard/escrows/${dispute.escrow.id}`,
+            metadata: {
+                disputeId: dispute.id,
+                escalationLevel: params.level,
+            },
+        },
+    ]);
+
+    return updated;
+}
+
+export async function submitDisputeSecondaryReview(params: {
+    disputeId: string;
+    decision: "APPROVE" | "BLOCK";
+    note: string;
+    adminId: string;
+}) {
+    const note = params.note.trim();
+    if (note.length < 8) {
+        throw new Error("Secondary review note must be at least 8 characters.");
+    }
+
+    const dispute = await db.dispute.findUnique({
+        where: { id: params.disputeId },
+        select: {
+            id: true,
+            status: true,
+            assignedAdminId: true,
+            requiresSecondaryReview: true,
+            checklistCompletedAt: true,
+            secondaryReviewDecision: true,
+            firstAdminResponseAt: true,
+            reviewState: true,
+        },
+    });
+    if (!dispute) {
+        throw new Error("Dispute not found.");
+    }
+    if (!dispute.requiresSecondaryReview) {
+        throw new Error("This dispute does not require secondary review.");
+    }
+    if (dispute.assignedAdminId && dispute.assignedAdminId === params.adminId) {
+        throw new Error("Secondary review must be completed by a different admin.");
+    }
+
+    const openStatuses: DisputeStatus[] = ["OPEN", "UNDER_REVIEW", "EVIDENCE_REQUESTED", "ESCALATED"];
+    if (!openStatuses.includes(dispute.status)) {
+        throw new Error(`Dispute cannot receive secondary review in status ${dispute.status}.`);
+    }
+
+    const now = new Date();
+    const reviewState = nextReviewState({
+        requiresSecondaryReview: true,
+        checklistCompletedAt: dispute.checklistCompletedAt,
+        secondaryReviewDecision: params.decision,
+    });
+
+    const updated = await db.$transaction(async (tx) => {
+        const next = await tx.dispute.update({
+            where: { id: dispute.id },
+            data: {
+                secondaryReviewerId: params.adminId,
+                secondaryReviewDecision: params.decision,
+                secondaryReviewNote: note,
+                secondaryReviewCompletedAt: now,
+                reviewState,
+                lastAdminResponseAt: now,
+                firstAdminResponseAt: dispute.firstAdminResponseAt ?? now,
+            },
+        });
+
+        await appendDisputeEventTx({
+            tx,
+            disputeId: dispute.id,
+            actorId: params.adminId,
+            eventType: "STATUS_CHANGED",
+            title:
+                params.decision === "APPROVE"
+                    ? "Secondary review approved"
+                    : "Secondary review blocked resolution",
+            detail: note,
+            metadata: {
+                decision: params.decision,
+                reviewState,
+            } as Prisma.InputJsonValue,
+        });
+
+        await tx.disputeMessage.create({
+            data: {
+                disputeId: dispute.id,
+                authorId: params.adminId,
+                authorRole: "ADMIN",
+                message: note,
+                metadata: {
+                    kind: "secondary_review",
+                    decision: params.decision,
+                } as Prisma.InputJsonValue,
+            },
+        });
+
+        return next;
+    });
+
+    return updated;
+}
+
+export async function completeDisputeDecisionChecklist(params: {
+    disputeId: string;
+    timelineIntegrity: boolean;
+    evidenceCompleteness: boolean;
+    kycStatusVerified: boolean;
+    payoutHoldChecked: boolean;
+    note?: string;
+    adminId: string;
+}) {
+    const dispute = await db.dispute.findUnique({
+        where: { id: params.disputeId },
+        select: {
+            id: true,
+            status: true,
+            requiresSecondaryReview: true,
+            secondaryReviewDecision: true,
+            firstAdminResponseAt: true,
+        },
+    });
+    if (!dispute) {
+        throw new Error("Dispute not found.");
+    }
+
+    const openStatuses: DisputeStatus[] = ["OPEN", "UNDER_REVIEW", "EVIDENCE_REQUESTED", "ESCALATED"];
+    if (!openStatuses.includes(dispute.status)) {
+        throw new Error(`Checklist cannot be updated for status ${dispute.status}.`);
+    }
+
+    const completed =
+        params.timelineIntegrity &&
+        params.evidenceCompleteness &&
+        params.kycStatusVerified &&
+        params.payoutHoldChecked;
+    const now = new Date();
+    const checklistCompletion = {
+        timelineIntegrity: params.timelineIntegrity,
+        evidenceCompleteness: params.evidenceCompleteness,
+        kycStatusVerified: params.kycStatusVerified,
+        payoutHoldChecked: params.payoutHoldChecked,
+        completed,
+        updatedById: params.adminId,
+        updatedAt: now.toISOString(),
+    } as Prisma.InputJsonValue;
+    const reviewState = nextReviewState({
+        requiresSecondaryReview: dispute.requiresSecondaryReview,
+        checklistCompletedAt: completed ? now : null,
+        secondaryReviewDecision: dispute.secondaryReviewDecision,
+    });
+
+    const updated = await db.$transaction(async (tx) => {
+        const next = await tx.dispute.update({
+            where: { id: dispute.id },
+            data: {
+                checklistCompletion,
+                checklistCompletedAt: completed ? now : null,
+                reviewState,
+                lastAdminResponseAt: now,
+                firstAdminResponseAt: dispute.firstAdminResponseAt ?? now,
+            },
+        });
+
+        await appendDisputeEventTx({
+            tx,
+            disputeId: dispute.id,
+            actorId: params.adminId,
+            eventType: "STATUS_CHANGED",
+            title: completed
+                ? "Decision checklist completed"
+                : "Decision checklist updated (incomplete)",
+            detail: params.note?.trim() || undefined,
+            metadata: {
+                checklistCompletion,
+                reviewState,
+            } as Prisma.InputJsonValue,
+        });
+
+        if (params.note?.trim()) {
+            await tx.disputeMessage.create({
+                data: {
+                    disputeId: dispute.id,
+                    authorId: params.adminId,
+                    authorRole: "ADMIN",
+                    message: params.note.trim(),
+                    metadata: {
+                        kind: "checklist_note",
+                        completed,
+                    } as Prisma.InputJsonValue,
+                },
+            });
+        }
+
+        return next;
+    });
+
+    return updated;
+}
+
 /**
  * Reopen a resolved/closed dispute thread for additional investigation.
  * This does not reverse financial side effects; it only re-opens case communication.
@@ -1717,6 +2368,7 @@ export async function reopenDisputeByAdmin(params: {
                 select: {
                     id: true,
                     title: true,
+                    amount: true,
                     buyerId: true,
                     sellerId: true,
                 },
@@ -1739,6 +2391,19 @@ export async function reopenDisputeByAdmin(params: {
 
     const now = new Date();
     const previousMetadata = jsonRecord(dispute.metadata);
+    const reopenedCount = dispute.reopenedCount + 1;
+    const requiresSecondaryReview = shouldRequireSecondaryReview({
+        reason: dispute.reason,
+        riskLevel: dispute.riskLevel,
+        riskScore: dispute.riskScore,
+        escrowAmountKobo: dispute.escrow.amount,
+        reopenedCount,
+    });
+    const reviewState = nextReviewState({
+        requiresSecondaryReview,
+        checklistCompletedAt: null,
+        secondaryReviewDecision: null,
+    });
 
     const reopened = await db.$transaction(async (tx) => {
         const updated = await tx.dispute.update({
@@ -1746,13 +2411,27 @@ export async function reopenDisputeByAdmin(params: {
             data: {
                 status: "UNDER_REVIEW",
                 adminNotes: note,
+                priority: dispute.priority === "CRITICAL" ? "CRITICAL" : "HIGH",
+                reviewState,
+                reopenedCount,
+                requiresSecondaryReview,
+                secondaryReviewerId: null,
+                secondaryReviewDecision: null,
+                secondaryReviewCompletedAt: null,
+                secondaryReviewNote: null,
+                checklistCompletedAt: null,
+                checklistCompletion: Prisma.JsonNull,
                 lastAdminResponseAt: now,
+                firstAdminResponseAt: dispute.firstAdminResponseAt ?? now,
                 resolvedAt: null,
                 metadata: {
                     ...previousMetadata,
                     reopenedAt: now.toISOString(),
                     reopenedById: params.adminId,
                     reopenedFromStatus: dispute.status,
+                    reopenedCount,
+                    requiresSecondaryReview,
+                    reviewState,
                 } as Prisma.InputJsonValue,
             },
         });
@@ -1854,6 +2533,26 @@ export async function resolveDisputeByAdmin(params: {
         throw new Error("Escrow is not currently in disputed state.");
     }
 
+    if (dispute.reviewState !== "READY_FOR_FINAL_DECISION") {
+        throw new Error(
+            "Dispute is not ready for final decision. Complete checklist and secondary review gates first."
+        );
+    }
+
+    const checklist = jsonRecord(dispute.checklistCompletion as Prisma.JsonValue);
+    const checklistSatisfied =
+        checklist.timelineIntegrity === true &&
+        checklist.evidenceCompleteness === true &&
+        checklist.kycStatusVerified === true &&
+        checklist.payoutHoldChecked === true;
+    if (!checklistSatisfied || !dispute.checklistCompletedAt) {
+        throw new Error("Decision checklist is incomplete.");
+    }
+
+    if (dispute.requiresSecondaryReview && dispute.secondaryReviewDecision !== "APPROVE") {
+        throw new Error("Secondary review approval is required before resolving this dispute.");
+    }
+
     const transitionTarget =
         params.decision === "RESOLVED_SELLER"
             ? EscrowStatus.RESOLVED_RELEASE
@@ -1903,6 +2602,7 @@ export async function resolveDisputeByAdmin(params: {
                 adminNotes: params.notes,
                 resolvedAt: new Date(),
                 lastAdminResponseAt: now,
+                firstAdminResponseAt: dispute.firstAdminResponseAt ?? now,
                 evidenceScore: evidenceQuality.score,
                 metadata: {
                     ...previousMetadata,
@@ -1922,6 +2622,8 @@ export async function resolveDisputeByAdmin(params: {
                         resolutionHours,
                         evidenceScore: evidenceQuality.score,
                         missingRequiredEvidence: evidenceQuality.missingRequired,
+                        reviewStateAtDecision: dispute.reviewState,
+                        secondaryReviewDecision: dispute.secondaryReviewDecision,
                     },
                     auditChecklist: {
                         ...previousChecklist,

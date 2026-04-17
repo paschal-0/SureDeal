@@ -6,20 +6,14 @@ import {
   ChevronLeft,
   ChevronRight,
   Filter,
-  Gavel,
-  LayoutDashboard,
-  LogOut,
-  ReceiptText,
   Search,
-  Settings2,
-  ShieldCheck,
-  Wallet,
 } from "lucide-react";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { hasAdminPermission } from "@/lib/rbac";
 import { formatCurrency } from "@/lib/utils";
 import { EmptyStateCard } from "@/app/_components/empty-states";
+import { RoleScopedAdminShell } from "@/app/dashboard/admin/_components/role-shell";
 import { AdminDisputeTriageActions } from "./triage-actions-client";
 
 const OPEN_DISPUTE_STATUSES: DisputeStatus[] = [
@@ -323,71 +317,21 @@ export default async function AdminDisputesPage({
   }).filter((value, idx, arr) => value >= 1 && value <= totalPages && arr.indexOf(value) === idx);
 
   return (
-    <div className="min-h-screen bg-[#F8FAF3] dark:bg-[#050813] text-[#191C18] dark:text-[#EFF2EB]">
-      <aside className="fixed left-0 top-0 z-40 hidden h-screen w-64 flex-col bg-[#F2F4ED] dark:bg-[#0B1227] py-6 md:flex">
-        <div className="px-6 py-8 text-4xl font-bold tracking-tighter">SureDeal Admin</div>
-
-        <nav className="flex flex-1 flex-col gap-1">
-          <Link href="/dashboard/admin/operations" className="admin-nav-link">
-            <LayoutDashboard className="h-5 w-5" />
-            <span>Overview</span>
-          </Link>
-          <Link href="/dashboard/escrows" className="admin-nav-link">
-            <Wallet className="h-5 w-5" />
-            <span>Escrows</span>
-          </Link>
-          <Link href="/dashboard/transactions" className="admin-nav-link">
-            <ReceiptText className="h-5 w-5" />
-            <span>Transactions</span>
-          </Link>
-          <Link href="/dashboard/admin/kyc" className="admin-nav-link">
-            <ShieldCheck className="h-5 w-5" />
-            <span>KYC Queue</span>
-          </Link>
-          <Link
-            href="/dashboard/admin/disputes"
-            className="mr-4 flex items-center gap-3 rounded-r-full bg-[#C8F542] px-6 py-3 text-sm font-bold text-[#191C18] dark:text-[#EFF2EB]"
-          >
-            <Gavel className="h-5 w-5" />
-            <span>Disputes</span>
-          </Link>
-          <Link href="/dashboard/admin/audit" className="admin-nav-link">
-            <Settings2 className="h-5 w-5" />
-            <span>Operations</span>
-          </Link>
-        </nav>
-
-        <div className="mb-6 px-4">
-          <Link
-            href="/dashboard/admin/audit"
-            className="flex w-full items-center justify-center rounded-full border border-[#C4C9AF] dark:border-[#2A3550]/30 bg-white dark:bg-[#111A42] py-3 text-sm font-bold text-[#444935] dark:text-[#9EA8CC] transition-colors hover:bg-[#E7E9E2] dark:bg-[#171F3D]"
-          >
-            Generate Report
-          </Link>
-        </div>
-
-        <div className="mt-auto border-t border-[#C4C9AF] dark:border-[#2A3550]/25 pt-4">
-          <div className="mb-2 flex items-center gap-3 px-6 py-4">
-            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-white dark:bg-[#111A42] text-sm font-bold text-[#191C18] dark:text-[#EFF2EB]">
-              {session.user.name?.[0]?.toUpperCase() || "A"}
-            </div>
-            <div>
-              <div className="text-xs font-bold text-[#191C18] dark:text-[#EFF2EB]">{session.user.name || "Admin"}</div>
-              <div className="text-[10px] text-[#747963] dark:text-[#8B97B5]">System Controller</div>
-            </div>
-          </div>
-          <Link href="/dashboard/settings" className="admin-nav-link !py-2">
-            <ShieldCheck className="h-5 w-5" />
-            <span>Help Center</span>
-          </Link>
-          <Link href="/auth/login" className="admin-nav-link !py-2 text-[#BA1A1A]">
-            <LogOut className="h-5 w-5" />
-            <span>Logout</span>
-          </Link>
-        </div>
-      </aside>
-
-      <main className="min-h-screen p-6 md:ml-64 md:p-8">
+    <RoleScopedAdminShell
+      role={session.user.role}
+      title="Dispute Triage"
+      subtitle="Real-time oversight of escalated transactions. Maintain platform trust through swift intervention and neutral arbitration."
+      activeHref="/dashboard/admin/disputes"
+      topActions={
+        <Link
+          href="/dashboard/admin/audit"
+          className="inline-flex items-center justify-center rounded-full border border-[#C4C9AF]/40 bg-white px-5 py-2.5 text-xs font-bold uppercase tracking-[0.12em] text-[#444935] shadow-sm transition-colors hover:bg-[#E7E9E2] dark:border-[#2A3550]/30 dark:bg-[#111A42] dark:text-[#9EA8CC] dark:hover:bg-[#171F3D]"
+        >
+          Generate Report
+        </Link>
+      }
+    >
+      <div className="p-6 md:p-8">
         <header className="flex flex-col gap-6 pb-8 md:flex-row md:items-end md:justify-between md:pt-8">
           <div className="max-w-2xl">
             <div className="mb-2 flex items-center gap-3">
@@ -736,25 +680,8 @@ export default async function AdminDisputesPage({
             </div>
           </footer>
         </section>
-      </main>
-
-      <style>{`
-        .admin-nav-link {
-          display: flex;
-          align-items: center;
-          gap: 0.75rem;
-          padding: 0.75rem 1.5rem;
-          color: rgb(25 28 24 / 0.7);
-          font-weight: 500;
-          font-size: 0.875rem;
-          transition: transform 200ms, background-color 200ms;
-        }
-        .admin-nav-link:hover {
-          transform: translateX(0.25rem);
-          background: rgb(248 250 243 / 0.5);
-        }
-      `}</style>
-    </div>
+      </div>
+    </RoleScopedAdminShell>
   );
 }
 

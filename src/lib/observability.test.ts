@@ -20,6 +20,10 @@ vi.mock("./ops-alert", () => ({
   sendOpsAlert: vi.fn(async () => undefined),
 }));
 
+vi.mock("./ops-incidents", () => ({
+  recordOpsIncidentAlert: vi.fn(async () => ({ id: "incident_1" })),
+}));
+
 describe("observability", () => {
   const mockedDb = vi.mocked(db, true);
   const mockedSendOpsAlert = vi.mocked(sendOpsAlert);

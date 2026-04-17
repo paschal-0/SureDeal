@@ -2,17 +2,41 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { consumeRateLimit, getRequestIp } from "@/lib/rate-limit";
 
 const verifyCounterpartySchema = z.object({
   email: z.string().email("Invalid counterparty email address"),
   initiatorRole: z.enum(["BUYER", "SELLER"]).default("BUYER"),
+  amountNgn: z.number().positive().optional(),
 });
+
+const HIGH_VALUE_ESCROW_KYC_THRESHOLD_NGN = 100_000;
+const VERIFY_COUNTERPARTY_RATE_LIMIT = 30;
+const VERIFY_COUNTERPARTY_WINDOW_MS = 15 * 60 * 1000;
 
 export async function POST(req: NextRequest) {
   try {
     const session = await auth();
     if (!session?.user?.id) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const ip = getRequestIp(req.headers);
+    const rateLimit = await consumeRateLimit({
+      key: `escrow:verify-counterparty:${session.user.id}:${ip}`,
+      limit: VERIFY_COUNTERPARTY_RATE_LIMIT,
+      windowMs: VERIFY_COUNTERPARTY_WINDOW_MS,
+    });
+    if (!rateLimit.allowed) {
+      return NextResponse.json(
+        { error: "Too many verification attempts. Please try again later." },
+        {
+          status: 429,
+          headers: {
+            "retry-after": Math.ceil(rateLimit.retryAfterMs / 1000).toString(),
+          },
+        }
+      );
     }
 
     const body = await req.json();
@@ -35,9 +59,6 @@ export async function POST(req: NextRequest) {
       db.user.findUnique({
         where: { email },
         select: {
-          id: true,
-          email: true,
-          role: true,
           accountState: true,
           emailVerified: true,
           kycStatus: true,
@@ -59,37 +80,29 @@ export async function POST(req: NextRequest) {
       }),
     ]);
 
-    if (!user) {
-      return NextResponse.json({
-        exists: false,
-        canProceed: true,
-        message:
-          "No existing account found. The counterparty will receive an escrow invite email when you submit.",
-        pendingInvite: pendingInvite
-          ? {
-              id: pendingInvite.id,
-              createdAt: pendingInvite.createdAt.toISOString(),
-              expiresAt: pendingInvite.expiresAt?.toISOString() ?? null,
-            }
-          : null,
-      });
-    }
+    const isHighValueEscrow =
+      typeof validated.amountNgn === "number" &&
+      validated.amountNgn > HIGH_VALUE_ESCROW_KYC_THRESHOLD_NGN;
+    const hasEligibleRegisteredCounterparty =
+      user?.accountState === "ACTIVE" &&
+      (!isHighValueEscrow ||
+        (Boolean(user.emailVerified) && user.kycStatus === "VERIFIED"));
+    const canProceed = hasEligibleRegisteredCounterparty || (!user && !isHighValueEscrow);
 
-    const canProceed = user.accountState === "ACTIVE";
     return NextResponse.json({
-      exists: true,
       canProceed,
       message: canProceed
-        ? "Counterparty account verified and eligible to join escrow."
-        : `Counterparty account is ${user.accountState}. Resolve account status before creating escrow.`,
-      user: {
-        id: user.id,
-        email: user.email,
-        role: user.role,
-        accountState: user.accountState,
-        emailVerified: Boolean(user.emailVerified),
-        kycStatus: user.kycStatus,
-      },
+        ? "Counterparty check completed. You can proceed to submit escrow."
+        : isHighValueEscrow
+          ? "Counterparty is not currently eligible for high-value escrow. Ask them to complete account verification."
+          : "Counterparty is not currently eligible for escrow. Ask them to verify their account status.",
+      pendingInvite: pendingInvite
+        ? {
+            id: pendingInvite.id,
+            createdAt: pendingInvite.createdAt.toISOString(),
+            expiresAt: pendingInvite.expiresAt?.toISOString() ?? null,
+          }
+        : null,
     });
   } catch (error) {
     if (error instanceof Error && error.name === "ZodError") {

@@ -254,13 +254,15 @@ export default async function EscrowsListPage({
             </p>
           </div>
 
-          <Link
-            href="/dashboard/escrows/new"
-            className="inline-flex items-center gap-2 self-start rounded-full bg-[#C8F542] px-8 py-4 font-bold text-[#566E00] transition-all hover:shadow-lg hover:shadow-[#C8F542]/25 active:scale-95"
-          >
-            <Plus className="h-4 w-4" />
-            New Escrow
-          </Link>
+          {!isAdmin ? (
+            <Link
+              href="/dashboard/escrows/new"
+              className="inline-flex items-center gap-2 self-start rounded-full bg-[#C8F542] px-8 py-4 font-bold text-[#566E00] transition-all hover:shadow-lg hover:shadow-[#C8F542]/25 active:scale-95"
+            >
+              <Plus className="h-4 w-4" />
+              New Escrow
+            </Link>
+          ) : null}
         </header>
 
         <section className="mb-12 grid grid-cols-1 gap-6 md:grid-cols-4">
@@ -377,7 +379,9 @@ export default async function EscrowsListPage({
                     <td colSpan={6} className="px-8 py-20 text-center">
                       <p className="text-xl font-semibold">No escrows found</p>
                       <p className="mt-2 text-sm text-[#444935] dark:text-[#9EA8CC]">
-                        Adjust your filters or create a new escrow to get started.
+                        {isAdmin
+                          ? "Adjust your filters to inspect escrow activity."
+                          : "Adjust your filters or create a new escrow to get started."}
                       </p>
                     </td>
                   </tr>

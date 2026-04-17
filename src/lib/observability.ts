@@ -2,6 +2,7 @@ import { EscrowStatus } from "@prisma/client";
 import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { sendOpsAlert } from "@/lib/ops-alert";
+import { recordOpsIncidentAlert } from "@/lib/ops-incidents";
 
 export interface OperationalObservabilitySnapshot {
   asOfIso: string;
@@ -41,6 +42,16 @@ async function dispatchAlert(params: {
   context: Record<string, unknown>;
   now: Date;
 }) {
+  await recordOpsIncidentAlert({
+    alertKey: params.eventKey,
+    severity: params.severity,
+    title: params.eventKey,
+    message: params.message,
+    source: "observability",
+    context: params.context,
+    now: params.now,
+  });
+
   if (await alertCooldownActive(params.eventKey, params.now)) {
     return false;
   }

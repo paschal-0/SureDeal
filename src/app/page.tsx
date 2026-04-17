@@ -16,8 +16,18 @@ import {
   Zap,
 } from "lucide-react";
 
-const productLinks = ["How it works", "Fees", "API for Developers", "Enterprise"];
-const resourceLinks = ["Help Center", "Dispute Resolution", "Privacy Policy", "Terms of Service"];
+const productLinks = [
+  { label: "How it works", href: "#how-it-works" },
+  { label: "Fees", href: "/help" },
+  { label: "API for Developers", href: "/help" },
+  { label: "Enterprise", href: "/contact" },
+];
+const resourceLinks = [
+  { label: "Help Center", href: "/help" },
+  { label: "Dispute Resolution", href: "/help" },
+  { label: "Privacy Policy", href: "/legal/privacy" },
+  { label: "Terms of Service", href: "/legal/terms" },
+];
 
 export default function LandingPage() {
   return (
@@ -27,24 +37,24 @@ export default function LandingPage() {
           <div className="font-headline text-2xl font-black tracking-tighter">SureDeal</div>
 
           <div className="hidden items-center gap-8 md:flex">
-            <a
+            <Link
               className="font-headline text-sm font-semibold tracking-tight text-[#191C18] dark:text-[#EFF2EB]/60 transition-colors duration-300 hover:text-[#006C52] dark:text-[#EFF2EB]/70 dark:hover:text-[#73FCCF]"
-              href="#"
+              href="/auth/login"
             >
               Dashboard
-            </a>
-            <a
+            </Link>
+            <Link
               className="font-headline text-sm font-semibold tracking-tight text-[#191C18] dark:text-[#EFF2EB]/60 transition-colors duration-300 hover:text-[#006C52] dark:text-[#EFF2EB]/70 dark:hover:text-[#73FCCF]"
-              href="#"
+              href="/auth/login"
             >
               Escrows
-            </a>
-            <a
+            </Link>
+            <Link
               className="font-headline text-sm font-semibold tracking-tight text-[#191C18] dark:text-[#EFF2EB]/60 transition-colors duration-300 hover:text-[#006C52] dark:text-[#EFF2EB]/70 dark:hover:text-[#73FCCF]"
-              href="#"
+              href="/auth/login"
             >
               Disputes
-            </a>
+            </Link>
           </div>
 
           <div className="flex items-center gap-2 md:gap-4">
@@ -57,7 +67,7 @@ export default function LandingPage() {
             </button>
             <Link
               className="rounded-full bg-[#C8F542] px-4 py-2.5 text-xs font-bold text-[#191C18] dark:text-[#EFF2EB] transition-all duration-300 hover:bg-[#B8E539] dark:shadow-lg dark:shadow-[#C8F542]/20 md:px-6 md:text-sm"
-              href="/dashboard/escrows/new"
+              href="/auth/login"
             >
               Create Deal
             </Link>
@@ -283,12 +293,12 @@ export default function LandingPage() {
               >
                 Start Protected Deal
               </Link>
-              <a
+              <Link
                 className="rounded-full bg-[#EDEFE8] dark:bg-[#111A42] px-12 py-5 text-xl font-bold text-[#191C18] dark:text-[#EFF2EB] transition-colors hover:bg-[#E1E3DD] dark:bg-[#1B2540] dark:bg-[#171F3D] dark:text-[#EFF2EB] dark:hover:bg-[#243152]"
-                href="#"
+                href="/contact"
               >
                 Talk to Sales
-              </a>
+              </Link>
             </div>
 
             <div className="mt-12 flex items-center justify-center gap-8 opacity-60">
@@ -323,10 +333,10 @@ export default function LandingPage() {
             <h5 className="mb-6 font-headline font-bold">Product</h5>
             <ul className="space-y-4 text-sm text-[#444935] dark:text-[#9EA8CC]">
               {productLinks.map((item) => (
-                <li key={item}>
-                  <a className="transition-colors hover:text-[#006C52] dark:hover:text-[#73FCCF]" href="#">
-                    {item}
-                  </a>
+                <li key={item.label}>
+                  <Link className="transition-colors hover:text-[#006C52] dark:hover:text-[#73FCCF]" href={item.href}>
+                    {item.label}
+                  </Link>
                 </li>
               ))}
             </ul>
@@ -336,10 +346,10 @@ export default function LandingPage() {
             <h5 className="mb-6 font-headline font-bold">Resources</h5>
             <ul className="space-y-4 text-sm text-[#444935] dark:text-[#9EA8CC]">
               {resourceLinks.map((item) => (
-                <li key={item}>
-                  <a className="transition-colors hover:text-[#006C52] dark:hover:text-[#73FCCF]" href="#">
-                    {item}
-                  </a>
+                <li key={item.label}>
+                  <Link className="transition-colors hover:text-[#006C52] dark:hover:text-[#73FCCF]" href={item.href}>
+                    {item.label}
+                  </Link>
                 </li>
               ))}
             </ul>
@@ -348,15 +358,15 @@ export default function LandingPage() {
           <div>
             <h5 className="mb-6 font-headline font-bold">Connect</h5>
             <div className="flex gap-4">
-              <a
+              <Link
                 className="flex h-10 w-10 items-center justify-center rounded-full bg-[#EDEFE8] dark:bg-[#111A42] transition-colors hover:bg-[#C8F542] dark:bg-[#171F3D] dark:hover:bg-[#73FCCF]/40"
-                href="#"
+                href="/contact"
               >
                 <Link2 className="h-4 w-4" />
-              </a>
+              </Link>
               <a
                 className="flex h-10 w-10 items-center justify-center rounded-full bg-[#EDEFE8] dark:bg-[#111A42] transition-colors hover:bg-[#C8F542] dark:bg-[#171F3D] dark:hover:bg-[#73FCCF]/40"
-                href="#"
+                href="mailto:support@suredeal.com"
               >
                 <AtSign className="h-4 w-4" />
               </a>
@@ -371,34 +381,34 @@ export default function LandingPage() {
       </footer>
 
       <nav className="fixed bottom-0 left-0 z-50 flex w-full items-center justify-around rounded-t-[32px] border-t border-[#C4C9AF] dark:border-[#2A3550]/20 bg-white dark:bg-[#111A42]/70 px-6 pb-8 pt-4 shadow-[0_-10px_40px_rgba(25,28,24,0.05)] backdrop-blur-2xl dark:border-[#2A3550]/50 dark:bg-[#0B1227]/80 dark:shadow-[0_-10px_40px_rgba(0,0,0,0.35)] md:hidden">
-        <a
+        <Link
           className="-mt-10 flex h-14 w-14 flex-col items-center justify-center rounded-full bg-[#C8F542] text-[#191C18] dark:text-[#EFF2EB] shadow-lg shadow-[#C8F542]/40 transition-transform active:scale-90 dark:shadow-[#73FCCF]/20"
-          href="#"
+          href="/"
         >
           <Home className="h-5 w-5" />
           <span className="mt-1 text-[10px] font-bold uppercase tracking-widest">Home</span>
-        </a>
-        <a
+        </Link>
+        <Link
           className="flex flex-col items-center justify-center text-[#191C18] dark:text-[#EFF2EB]/40 transition-transform active:scale-90 dark:text-[#EFF2EB]/50"
-          href="#"
+          href="/auth/login"
         >
           <Handshake className="h-5 w-5" />
           <span className="text-[10px] font-bold uppercase tracking-widest">Deals</span>
-        </a>
-        <a
+        </Link>
+        <Link
           className="flex flex-col items-center justify-center text-[#191C18] dark:text-[#EFF2EB]/40 transition-transform active:scale-90 dark:text-[#EFF2EB]/50"
-          href="#"
+          href="/auth/login"
         >
           <Bell className="h-5 w-5" />
           <span className="text-[10px] font-bold uppercase tracking-widest">Alerts</span>
-        </a>
-        <a
+        </Link>
+        <Link
           className="flex flex-col items-center justify-center text-[#191C18] dark:text-[#EFF2EB]/40 transition-transform active:scale-90 dark:text-[#EFF2EB]/50"
-          href="#"
+          href="/auth/login"
         >
           <Menu className="h-5 w-5" />
           <span className="text-[10px] font-bold uppercase tracking-widest">Menu</span>
-        </a>
+        </Link>
       </nav>
     </div>
   );

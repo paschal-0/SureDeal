@@ -3,6 +3,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import { useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import { AlertTriangle, ArrowRight, Eye, EyeOff, Info, Loader2, ShieldCheck, TimerOff } from "lucide-react";
 
 export type AdminInviteState =
@@ -56,11 +57,13 @@ export function AdminInviteAcceptClient({
   invite: InvitePayload;
   canDirectExistingAccept: boolean;
 }) {
+  const router = useRouter();
   const [fullName, setFullName] = useState("");
   const [password, setPassword] = useState("");
   const [acceptedPolicy, setAcceptedPolicy] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [routingToLogin, setRoutingToLogin] = useState(false);
   const [error, setError] = useState("");
   const [completed, setCompleted] = useState(false);
   const [successNote, setSuccessNote] = useState("");
@@ -79,6 +82,38 @@ export function AdminInviteAcceptClient({
       throw new Error(body?.error || "Unable to accept invitation.");
     }
     return body;
+  }
+
+  async function stashInviteTokenForLogin() {
+    const response = await fetch("/api/admin/invitations/accept/session", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: invite.token }),
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(
+        (body as { error?: string }).error ||
+          "Unable to prepare secure sign-in continuation."
+      );
+    }
+  }
+
+  async function handleLoginAndAccept() {
+    setError("");
+    setRoutingToLogin(true);
+    try {
+      await stashInviteTokenForLogin();
+      router.push("/auth/login?accept=true");
+    } catch (routeError) {
+      setError(
+        routeError instanceof Error
+          ? routeError.message
+          : "Unable to continue to secure sign in."
+      );
+    } finally {
+      setRoutingToLogin(false);
+    }
   }
 
   async function handleCompleteInvitation(event: React.FormEvent<HTMLFormElement>) {
@@ -346,13 +381,18 @@ export function AdminInviteAcceptClient({
                           <ArrowRight className="h-5 w-5" />
                         </button>
                       ) : (
-                        <Link
-                          href={`/auth/login?inviteToken=${encodeURIComponent(invite.token)}&accept=true`}
-                          className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-[#C8F542] py-5 font-headline text-2xl font-bold text-[#566E00] transition-transform hover:scale-[1.01]"
+                        <button
+                          type="button"
+                          onClick={handleLoginAndAccept}
+                          disabled={routingToLogin}
+                          className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-[#C8F542] py-5 font-headline text-2xl font-bold text-[#566E00] transition-transform hover:scale-[1.01] disabled:opacity-60"
                         >
+                          {routingToLogin ? (
+                            <Loader2 className="h-5 w-5 animate-spin" />
+                          ) : null}
                           Log In and Accept
                           <ArrowRight className="h-5 w-5" />
-                        </Link>
+                        </button>
                       )}
                     </div>
                   )}
@@ -363,13 +403,16 @@ export function AdminInviteAcceptClient({
                   <p className="mt-2 text-[#444935] dark:text-[#9EA8CC] dark:text-[#AAB3C8]">
                     Sign in with your corporate credentials to link this invite to your current identity.
                   </p>
-                  <Link
-                    href={`/auth/login?inviteToken=${encodeURIComponent(invite.token)}&accept=true`}
-                    className="mt-6 inline-flex items-center gap-2 text-sm font-bold text-[#4F6600] transition-transform hover:translate-x-1"
+                  <button
+                    type="button"
+                    onClick={handleLoginAndAccept}
+                    disabled={routingToLogin}
+                    className="mt-6 inline-flex items-center gap-2 text-sm font-bold text-[#4F6600] transition-transform hover:translate-x-1 disabled:opacity-60"
                   >
+                    {routingToLogin ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
                     Log in and accept
                     <ArrowRight className="h-4 w-4" />
-                  </Link>
+                  </button>
                 </div>
 
                 <div className="rounded-3xl border border-[#006C52]/10 bg-[#73FCCF]/12 p-8">

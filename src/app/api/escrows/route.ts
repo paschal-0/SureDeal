@@ -16,7 +16,7 @@ import { runIdempotentJson } from "@/lib/idempotency";
 import { isKycVerified } from "@/lib/kyc";
 import { sendEmail } from "@/lib/mailer";
 import { consumeRateLimit, getRequestIp } from "@/lib/rate-limit";
-import { hasAdminPermission } from "@/lib/rbac";
+import { hasAdminPermission, hasAdminRole } from "@/lib/rbac";
 import {
     buildRiskBlockedResponse,
     getRiskDecisionHttpStatus,
@@ -25,6 +25,8 @@ import {
 import { createEscrowSchema } from "@/lib/validations";
 import { EscrowStatus } from "@prisma/client";
 import { formatCurrency } from "@/lib/utils";
+
+const HIGH_VALUE_ESCROW_KYC_THRESHOLD_NGN = 100_000;
 
 function getAppBaseUrl(req: NextRequest) {
     const envBase =
@@ -38,6 +40,15 @@ export async function POST(req: NextRequest) {
         const session = await auth();
         if (!session?.user?.id) {
             return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+        }
+        if (hasAdminRole(session.user.role)) {
+            return NextResponse.json(
+                {
+                    error:
+                        "Admin accounts are restricted to oversight workflows and cannot create escrows.",
+                },
+                { status: 403 }
+            );
         }
 
         const ip = getRequestIp(req.headers);
@@ -86,7 +97,12 @@ export async function POST(req: NextRequest) {
             }),
             db.user.findUnique({
                 where: { email: counterpartyEmail },
-                select: { email: true },
+                select: {
+                    email: true,
+                    kycStatus: true,
+                    accountState: true,
+                    emailVerified: true,
+                },
             }),
         ]);
 
@@ -141,6 +157,38 @@ export async function POST(req: NextRequest) {
                 },
                 { status: 403 }
             );
+        }
+
+        if (validated.amount > HIGH_VALUE_ESCROW_KYC_THRESHOLD_NGN) {
+            if (!counterpartyUser) {
+                return NextResponse.json(
+                    {
+                        error:
+                            "High-value escrows require a registered counterparty with Tier 2 KYC completed.",
+                    },
+                    { status: 403 }
+                );
+            }
+
+            if (!counterpartyUser.emailVerified) {
+                return NextResponse.json(
+                    {
+                        error:
+                            "Counterparty must verify their email before high-value escrow creation.",
+                    },
+                    { status: 403 }
+                );
+            }
+
+            if (!isKycVerified(counterpartyUser.kycStatus)) {
+                return NextResponse.json(
+                    {
+                        error:
+                            "Counterparty must complete Tier 2 KYC before high-value escrow creation.",
+                    },
+                    { status: 403 }
+                );
+            }
         }
 
         return await runIdempotentJson<Record<string, unknown>>({

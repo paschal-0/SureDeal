@@ -6,10 +6,14 @@ import { NextRequest, NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import { db } from "@/lib/db";
 import { issueEmailVerificationOtp } from "@/lib/auth-tokens";
+import { LEGAL_POLICY_VERSION } from "@/lib/legal";
 import { logger } from "@/lib/logger";
 import { sendEmail } from "@/lib/mailer";
 import { consumeRateLimit, getRequestIp } from "@/lib/rate-limit";
 import { signUpSchema } from "@/lib/validations";
+
+const REGISTRATION_CONFLICT_ERROR =
+    "Unable to complete registration with the provided details. Try signing in or using different credentials.";
 
 export async function POST(req: NextRequest) {
     try {
@@ -43,7 +47,7 @@ export async function POST(req: NextRequest) {
 
         if (existingUser) {
             return NextResponse.json(
-                { error: "An account with this email already exists" },
+                { error: REGISTRATION_CONFLICT_ERROR },
                 { status: 409 }
             );
         }
@@ -55,7 +59,7 @@ export async function POST(req: NextRequest) {
             });
             if (existingPhone) {
                 return NextResponse.json(
-                    { error: "An account with this phone number already exists" },
+                    { error: REGISTRATION_CONFLICT_ERROR },
                     { status: 409 }
                 );
             }
@@ -71,6 +75,10 @@ export async function POST(req: NextRequest) {
                 email: normalizedEmail,
                 phone: validated.phone,
                 password: hashedPassword,
+                termsAcceptedAt: new Date(),
+                privacyAcceptedAt: new Date(),
+                policyVersion:
+                    validated.policyVersion?.trim() || LEGAL_POLICY_VERSION,
             },
             select: {
                 id: true,

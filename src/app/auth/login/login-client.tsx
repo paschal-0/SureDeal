@@ -19,7 +19,6 @@ interface LoginClientProps {
   registered: boolean;
   verified: boolean;
   passwordReset: boolean;
-  inviteToken?: string;
   acceptInvite: boolean;
 }
 
@@ -27,13 +26,12 @@ export function LoginClient({
   registered,
   verified,
   passwordReset,
-  inviteToken,
   acceptInvite,
 }: LoginClientProps) {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [form, setForm] = useState({ email: "", password: "" });
+  const [form, setForm] = useState({ email: "", password: "", otp: "" });
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -44,6 +42,7 @@ export function LoginClient({
       const result = await signIn("credentials", {
         email: form.email,
         password: form.password,
+        otp: form.otp,
         redirect: false,
       });
 
@@ -53,11 +52,11 @@ export function LoginClient({
         return;
       }
 
-      if (acceptInvite && inviteToken) {
+      if (acceptInvite) {
         const acceptResponse = await fetch("/api/admin/invitations/accept", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ token: inviteToken }),
+          body: JSON.stringify({}),
         });
         const acceptPayload = await acceptResponse.json();
         if (!acceptResponse.ok) {
@@ -194,6 +193,27 @@ export function LoginClient({
                 </div>
               </div>
 
+              <div className="space-y-2">
+                <label
+                  className="ml-1 block font-label text-xs uppercase tracking-[0.1em] text-[#444935] dark:text-[#9EA8CC]"
+                  htmlFor="otp"
+                >
+                  2FA Code (If Enabled)
+                </label>
+                <input
+                  className="w-full rounded-[14px] border-none bg-[#F2F4ED] dark:bg-[#0B1227] px-5 py-4 font-mono text-[#191C18] dark:text-[#EFF2EB] placeholder:text-[#444935] dark:text-[#9EA8CC]/40 focus:ring-2 focus:ring-[#4F6600]"
+                  id="otp"
+                  placeholder="123456"
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={form.otp}
+                  onChange={(e) =>
+                    setForm({ ...form, otp: e.target.value.replace(/\D/g, "").slice(0, 6) })
+                  }
+                />
+              </div>
+
               <button
                 className="group flex w-full items-center justify-center gap-2 rounded-full bg-[#C8F542] py-4 font-headline text-lg font-bold text-[#566E00] transition-all duration-300 hover:shadow-xl hover:shadow-[#C8F542]/30 active:scale-[0.98]"
                 disabled={loading}
@@ -223,21 +243,21 @@ export function LoginClient({
           <footer className="mt-8 flex justify-center gap-8">
             <a
               className="flex items-center gap-1.5 text-xs font-semibold text-neutral-700 transition-colors hover:text-neutral-900 dark:text-lime-300 dark:hover:text-emerald-300"
-              href="#"
+              href="/help"
             >
               <HelpCircle className="h-3.5 w-3.5" />
               Help Center
             </a>
             <a
               className="flex items-center gap-1.5 text-xs font-semibold text-neutral-700 transition-colors hover:text-neutral-900 dark:text-lime-300 dark:hover:text-emerald-300"
-              href="#"
+              href="/legal/privacy"
             >
               <ShieldCheck className="h-3.5 w-3.5" />
               Privacy
             </a>
             <a
               className="flex items-center gap-1.5 text-xs font-semibold text-neutral-700 transition-colors hover:text-neutral-900 dark:text-lime-300 dark:hover:text-emerald-300"
-              href="#"
+              href="/legal/terms"
             >
               <Gavel className="h-3.5 w-3.5" />
               Terms

@@ -4,15 +4,14 @@ import { AccountState, EscrowStatus, KycStatus, SecurityReviewStatus, UserRole }
 import {
   ArrowLeft,
   Bell,
-  CircleAlert,
   FileText,
-  Fingerprint,
   MailCheck,
   Settings,
   ShieldCheck,
   Smartphone,
 } from "lucide-react";
 import { AccessControlClient } from "./access-control-client";
+import { RoleScopedAdminShell } from "@/app/dashboard/admin/_components/role-shell";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { formatCurrency } from "@/lib/utils";
@@ -161,29 +160,22 @@ export default async function AdminUserAccessControlPage({
       : "No session recorded";
 
   return (
-    <div className="min-h-screen bg-[#F8FAF3] dark:bg-[#050813] dark:bg-[#0B1020] text-[#191C18] dark:text-[#EFF2EB]">
-      <aside className="fixed left-0 top-0 z-40 hidden h-screen w-72 flex-col bg-[#F2F4ED] dark:bg-[#0B1227] dark:bg-[#11192B] py-8 md:flex">
-        <div className="mb-8 px-8">
-          <h1 className="font-headline text-4xl font-bold">SureDeal</h1>
-          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#747963] dark:text-[#8B97B5]">Admin Console</p>
-        </div>
-        <nav className="flex-1 space-y-1">
-          <Link href="/dashboard/admin/users" className="mx-4 flex items-center gap-3 rounded-full px-4 py-3 text-[#191C18] dark:text-[#EFF2EB]/70">
-            <Fingerprint className="h-4 w-4" />
-            Identity Hub
-          </Link>
-          <span className="mx-4 flex items-center gap-3 rounded-full bg-[#C8F542] px-4 py-3 font-bold text-[#566E00]">
-            <ShieldCheck className="h-4 w-4" />
-            Access Control
-          </span>
-          <Link href="/dashboard/admin/operations" className="mx-4 flex items-center gap-3 rounded-full px-4 py-3 text-[#191C18] dark:text-[#EFF2EB]/70">
-            <CircleAlert className="h-4 w-4" />
-            System Health
-          </Link>
-        </nav>
-      </aside>
-
-      <main className="flex min-h-screen flex-col md:ml-72">
+    <RoleScopedAdminShell
+      role={session.user.role}
+      title="User Access Control"
+      subtitle="Comprehensive security audit and access management for this profile."
+      activeHref="/dashboard/admin/users"
+      topActions={
+        <Link
+          href="/dashboard/admin/users"
+          className="inline-flex items-center gap-2 rounded-full border border-[#C4C9AF]/40 bg-white px-4 py-2 text-xs font-bold uppercase tracking-[0.12em] text-[#444935] shadow-sm transition-colors hover:bg-[#E7E9E2] dark:border-[#2A3550]/30 dark:bg-[#111A42] dark:text-[#9EA8CC] dark:hover:bg-[#171F3D]"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          Back to Users
+        </Link>
+      }
+    >
+      <div className="flex min-h-screen flex-col">
         <header className="sticky top-0 z-40 flex items-center justify-between bg-[#F8FAF3] dark:bg-[#050813] dark:bg-[#0B1020]/70 px-8 py-4 backdrop-blur-2xl">
           <div className="flex items-center gap-4">
             <Link href="/dashboard/admin/users" className="text-[#191C18] dark:text-[#EFF2EB]/70 hover:text-[#191C18] dark:text-[#EFF2EB]">
@@ -377,8 +369,8 @@ export default async function AdminUserAccessControlPage({
             </div>
           </div>
         </footer>
-      </main>
-    </div>
+      </div>
+    </RoleScopedAdminShell>
   );
 }
 

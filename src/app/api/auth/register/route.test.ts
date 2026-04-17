@@ -91,6 +91,8 @@ describe("POST /api/auth/register", () => {
         email: "buyer@example.com",
         phone: "+2348012345678",
         password: "StrongPass1",
+        acceptTerms: true,
+        acceptPrivacy: true,
       })
     );
 
@@ -109,6 +111,8 @@ describe("POST /api/auth/register", () => {
         email: "buyer@example.com",
         phone: "+2348012345678",
         password: "StrongPass1",
+        acceptTerms: true,
+        acceptPrivacy: true,
       })
     );
 
@@ -135,6 +139,8 @@ describe("POST /api/auth/register", () => {
         email: "buyer@example.com",
         phone: "+2348012345678",
         password: "StrongPass1",
+        acceptTerms: true,
+        acceptPrivacy: true,
       })
     );
     const payload = await response.json();
@@ -165,6 +171,8 @@ describe("POST /api/auth/register", () => {
         email: "buyertwo@example.com",
         phone: "",
         password: "StrongPass1",
+        acceptTerms: true,
+        acceptPrivacy: true,
       })
     );
 

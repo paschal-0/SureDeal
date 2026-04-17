@@ -2,19 +2,11 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Prisma } from "@prisma/client";
 import {
-  ClipboardList,
   Download,
   Filter,
-  Gavel,
-  HelpCircle,
-  LayoutDashboard,
-  LogOut,
-  ReceiptText,
-  Settings2,
-  ShieldCheck,
-  Wallet,
   Zap,
 } from "lucide-react";
+import { RoleScopedAdminShell } from "@/app/dashboard/admin/_components/role-shell";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { buildOperationsMetricsSnapshot } from "@/lib/operations-metrics";
@@ -215,60 +207,19 @@ export default async function AdminOperationsPage() {
   const qualityLoop = snapshot?.disputeQuality30d || null;
 
   return (
-    <div className="relative min-h-screen bg-[#F8FAF3] dark:bg-[#050813] text-[#191C18] dark:text-[#EFF2EB]">
-      <aside className="fixed left-0 top-0 z-40 hidden h-screen w-64 flex-col bg-[#F2F4ED] dark:bg-[#0B1227] py-6 md:flex">
-        <div className="px-6 py-8 text-4xl font-bold tracking-tighter">SureDeal Admin</div>
-
-        <nav className="flex flex-1 flex-col gap-1">
-          <Link href="/dashboard/admin/operations" className="admin-nav-link">
-            <LayoutDashboard className="h-5 w-5" />
-            <span>Overview</span>
-          </Link>
-          <Link href="/dashboard/escrows" className="admin-nav-link">
-            <Wallet className="h-5 w-5" />
-            <span>Escrows</span>
-          </Link>
-          <Link href="/dashboard/transactions" className="admin-nav-link">
-            <ReceiptText className="h-5 w-5" />
-            <span>Transactions</span>
-          </Link>
-          <Link href="/dashboard/admin/kyc" className="admin-nav-link">
-            <ShieldCheck className="h-5 w-5" />
-            <span>KYC Queue</span>
-          </Link>
-          <Link href="/dashboard/admin/disputes" className="admin-nav-link">
-            <Gavel className="h-5 w-5" />
-            <span>Disputes</span>
-          </Link>
-          <Link
-            href="/dashboard/admin/operations"
-            className="mr-4 flex items-center gap-3 rounded-r-full bg-[#C8F542] px-6 py-3 text-sm font-bold text-[#191C18] dark:text-[#EFF2EB]"
-          >
-            <Settings2 className="h-5 w-5" />
-            <span>Operations</span>
-          </Link>
-        </nav>
-
-        <div className="mt-auto px-6">
-          <Link
-            href="/dashboard/admin/audit"
-            className="mb-6 flex w-full items-center justify-center gap-2 rounded-xl bg-[#191C18] py-3 text-xs font-bold uppercase tracking-widest text-[#F8FAF3] transition-opacity hover:opacity-90"
-          >
-            <ClipboardList className="h-4 w-4" />
-            Generate Report
-          </Link>
-          <Link href="/dashboard/settings" className="admin-nav-link !px-0 !py-3 !text-xs !uppercase !tracking-wider">
-            <HelpCircle className="h-5 w-5" />
-            <span>Help Center</span>
-          </Link>
-          <Link href="/auth/login" className="admin-nav-link !px-0 !py-3 !text-xs !uppercase !tracking-wider">
-            <LogOut className="h-5 w-5" />
-            <span>Logout</span>
-          </Link>
-        </div>
-      </aside>
-
-      <main className="min-h-screen p-6 md:ml-64 md:p-10">
+    <RoleScopedAdminShell
+      role={session.user.role}
+      title="Operations Runs"
+      subtitle="Trigger and monitor lifecycle, reconciliation, and readiness jobs."
+      activeHref="/dashboard/admin/operations"
+      topActions={
+        <span className="inline-flex items-center gap-2 rounded-full bg-[#73FCCF]/25 px-4 py-2 text-sm font-label font-semibold text-[#006C52]">
+          <span className="h-2 w-2 rounded-full bg-[#006C52]" />
+          Health: {statusLabel}
+        </span>
+      }
+    >
+      <div className="p-6 md:p-10">
         <header className="mb-12 flex flex-col justify-between gap-6 md:flex-row md:items-end">
           <div className="max-w-4xl">
             <h1 className="font-headline text-7xl font-extrabold tracking-tighter">System Operations</h1>
@@ -355,25 +306,29 @@ export default async function AdminOperationsPage() {
               </div>
 
               <div className="border-t border-[#C4C9AF] dark:border-[#2A3550]/20 bg-[#EDEFE8] dark:bg-[#111A42]/50 p-6">
-                <div className="grid grid-cols-3 gap-4">
-                  <div className="text-center">
+                <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(130px,1fr))]">
+                  <div className="min-w-0 px-1 text-center">
                     <div className="mb-1 text-[10px] font-bold uppercase tracking-widest text-[#747963] dark:text-[#8B97B5]">
                       Total Processed
                     </div>
-                    <div className="font-ledger text-4xl font-bold">{totals.processed || 12402}</div>
+                    <div className="font-ledger text-[clamp(1.5rem,1.8vw,2.1rem)] font-bold leading-none tracking-tight">
+                      {totals.processed || 12402}
+                    </div>
                   </div>
-                  <div className="text-center">
+                  <div className="min-w-0 px-1 text-center">
                     <div className="mb-1 text-[10px] font-bold uppercase tracking-widest text-[#747963] dark:text-[#8B97B5]">
                       Avg Speed
                     </div>
-                    <div className="font-ledger text-4xl font-bold">{avgSpeed}</div>
+                    <div className="font-ledger text-[clamp(1.45rem,1.7vw,2rem)] font-bold leading-none tracking-tight break-all">
+                      {avgSpeed}
+                    </div>
                   </div>
-                  <div className="text-center">
+                  <div className="min-w-0 px-1 text-center">
                     <div className="mb-1 text-[10px] font-bold uppercase tracking-widest text-[#747963] dark:text-[#8B97B5]">
                       Status
                     </div>
                     <div
-                      className={`font-headline text-4xl font-bold ${
+                      className={`font-headline text-[clamp(1.45rem,1.7vw,2rem)] font-bold leading-none tracking-tight ${
                         statusLabel === "Stable"
                           ? "text-[#006C52]"
                           : statusLabel === "Watch"
@@ -431,7 +386,7 @@ export default async function AdminOperationsPage() {
             </div>
           </section>
         ) : null}
-      </main>
+      </div>
 
       <div className="pointer-events-none fixed right-0 top-0 -z-10 h-1/2 w-1/2 opacity-20">
         <div className="absolute -right-[10%] -top-[20%] h-[80%] w-[80%] rotate-12 rounded-full bg-gradient-to-br from-[#C8F542] to-[#73FCCF] blur-[120px]" />
@@ -444,23 +399,7 @@ export default async function AdminOperationsPage() {
         }}
       />
 
-      <style>{`
-        .admin-nav-link {
-          display: flex;
-          align-items: center;
-          gap: 0.75rem;
-          padding: 0.75rem 1.5rem;
-          color: rgb(25 28 24 / 0.7);
-          font-weight: 500;
-          font-size: 0.875rem;
-          transition: transform 200ms, background-color 200ms;
-        }
-        .admin-nav-link:hover {
-          transform: translateX(0.25rem);
-          background: rgb(248 250 243 / 0.5);
-        }
-      `}</style>
-    </div>
+    </RoleScopedAdminShell>
   );
 }
 

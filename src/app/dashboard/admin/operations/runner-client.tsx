@@ -199,11 +199,11 @@ export function AdminOperationsRunner({ latencyMs }: AdminOperationsRunnerProps)
         />
       ) : null}
 
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+      <div className="grid grid-cols-3 gap-4">
         <button
           type="button"
           onClick={() => setSelectedJob("lifecycle")}
-          className={`relative rounded-2xl p-6 text-left transition-all ${
+          className={`relative min-h-[10.75rem] min-w-0 rounded-2xl p-5 text-left transition-all sm:p-6 ${
             selectedJob === "lifecycle" ? "bg-[#C8F542] ring-4 ring-[#C8F542]/20" : "bg-white dark:bg-[#111A42]"
           }`}
         >
@@ -214,14 +214,16 @@ export function AdminOperationsRunner({ latencyMs }: AdminOperationsRunnerProps)
           >
             <RefreshCw className="h-5 w-5" />
           </div>
-          <h3 className="font-headline text-3xl font-bold tracking-tight">Lifecycle Run</h3>
-          <p className="mt-1 text-xs text-[#444935] dark:text-[#9EA8CC]">Update deal stages</p>
+          <h3 className="font-headline text-base font-bold leading-[1.05] tracking-tight sm:text-[1.35rem]">
+            Lifecycle Run
+          </h3>
+          <p className="mt-1 text-[8px] text-[#444935] dark:text-[#9EA8CC]">Update deal stages</p>
         </button>
 
         <button
           type="button"
           onClick={() => setSelectedJob("reconciliation")}
-          className={`relative rounded-2xl p-6 text-left transition-all ${
+          className={`relative min-h-[10.75rem] min-w-0 rounded-2xl p-5 text-left transition-all sm:p-6 ${
             selectedJob === "reconciliation" ? "bg-[#C8F542] ring-4 ring-[#C8F542]/20" : "bg-white dark:bg-[#111A42]"
           }`}
         >
@@ -234,14 +236,16 @@ export function AdminOperationsRunner({ latencyMs }: AdminOperationsRunnerProps)
           >
             <Scale className="h-5 w-5" />
           </div>
-          <h3 className="font-headline text-3xl font-bold tracking-tight">Reconciliation Run</h3>
-          <p className="mt-1 text-xs text-[#444935] dark:text-[#9EA8CC]">Audit financial flows</p>
+          <h3 className="font-headline text-[15px] font-bold leading-[1.05] tracking-tight sm:text-[1.2rem]">
+            Reconciliation Run
+          </h3>
+          <p className="mt-1 text-[8px] text-[#444935] dark:text-[#9EA8CC]">Audit financial flows</p>
         </button>
 
         <button
           type="button"
           onClick={() => setSelectedJob("dispute")}
-          className={`relative rounded-2xl p-6 text-left transition-all ${
+          className={`relative min-h-[10.75rem] min-w-0 rounded-2xl p-5 text-left transition-all sm:p-6 ${
             selectedJob === "dispute" ? "bg-[#C8F542] ring-4 ring-[#C8F542]/20" : "bg-white dark:bg-[#111A42]"
           }`}
         >
@@ -254,8 +258,10 @@ export function AdminOperationsRunner({ latencyMs }: AdminOperationsRunnerProps)
           >
             <AlertTriangle className="h-5 w-5" />
           </div>
-          <h3 className="font-headline text-3xl font-bold tracking-tight">Dispute Escalation</h3>
-          <p className="mt-1 text-xs text-[#444935] dark:text-[#9EA8CC]">Flag stagnant cases</p>
+          <h3 className="font-headline text-base font-bold leading-[1.05] tracking-tight sm:text-[1.35rem]">
+            Dispute Escalation
+          </h3>
+          <p className="mt-1 text-[8px] text-[#444935] dark:text-[#9EA8CC]">Flag stagnant cases</p>
         </button>
       </div>
 

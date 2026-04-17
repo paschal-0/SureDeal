@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { AdminInvitationStatus } from "@prisma/client";
 import { ArrowLeft, Clock3, Mail, Shield } from "lucide-react";
 import { invitationRoleLabel } from "@/lib/admin-invitations";
+import { RoleScopedAdminShell } from "@/app/dashboard/admin/_components/role-shell";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { hasAdminPermission, hasAdminRole } from "@/lib/rbac";
@@ -74,8 +75,13 @@ export default async function AdminInvitationDetailPage({
   });
 
   return (
-    <div className="min-h-screen bg-[#F8FAF3] dark:bg-[#050813] dark:bg-[#0B1020] text-[#191C18] dark:text-[#EFF2EB]">
-      <main className="mx-auto w-full max-w-6xl p-6 md:p-8">
+    <RoleScopedAdminShell
+      role={session.user.role}
+      title="Invitation Detail"
+      subtitle="Inspect invitation lifecycle, actor trail, and execute governance actions."
+      activeHref="/dashboard/admin/invitations"
+    >
+      <div className="mx-auto w-full max-w-6xl p-6 md:p-8">
         <div className="mb-6">
           <Link
             href="/dashboard/admin/invitations"
@@ -201,7 +207,7 @@ export default async function AdminInvitationDetailPage({
             )}
           </div>
         </section>
-      </main>
-    </div>
+      </div>
+    </RoleScopedAdminShell>
   );
 }

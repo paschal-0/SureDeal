@@ -8,15 +8,10 @@ import {
   ClipboardList,
   Download,
   Filter,
-  Gavel,
-  HelpCircle,
-  LayoutDashboard,
-  LogOut,
   ReceiptText,
-  Settings2,
-  ShieldCheck,
   Wallet,
 } from "lucide-react";
+import { RoleScopedAdminShell } from "@/app/dashboard/admin/_components/role-shell";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { hasAdminPermission } from "@/lib/rbac";
@@ -270,66 +265,34 @@ export default async function AdminFinancePage({
   const exportHref = `data:text/csv;charset=utf-8,${encodeURIComponent(csvContent)}`;
 
   return (
-    <div className="min-h-screen bg-[#F8FAF3] dark:bg-[#050813] text-[#191C18] dark:text-[#EFF2EB]">
-      <aside className="fixed left-0 top-0 z-40 hidden h-screen w-64 flex-col bg-[#F2F4ED] dark:bg-[#0B1227] py-6 md:flex">
-        <div className="px-6 py-8">
-          <p className="text-4xl font-bold tracking-tighter">SureDeal Admin</p>
-          <p className="mt-1 text-[10px] uppercase tracking-[0.2em] text-[#747963] dark:text-[#8B97B5]">System Controller</p>
-        </div>
-
-        <nav className="flex flex-1 flex-col gap-1">
-          <Link href="/dashboard/admin/operations" className="admin-nav-link">
-            <LayoutDashboard className="h-5 w-5" />
-            <span>Overview</span>
-          </Link>
-          <Link href="/dashboard/escrows" className="admin-nav-link">
-            <Wallet className="h-5 w-5" />
-            <span>Escrows</span>
-          </Link>
-          <Link
-            href="/dashboard/admin/finance"
-            className="mr-4 flex items-center gap-3 rounded-r-full bg-[#C8F542] px-6 py-3 text-sm font-bold text-[#191C18] dark:text-[#EFF2EB]"
-          >
-            <ReceiptText className="h-5 w-5" />
-            <span>Transactions</span>
-          </Link>
-          <Link href="/dashboard/admin/kyc" className="admin-nav-link">
-            <ShieldCheck className="h-5 w-5" />
-            <span>KYC Queue</span>
-          </Link>
-          <Link href="/dashboard/admin/disputes" className="admin-nav-link">
-            <Gavel className="h-5 w-5" />
-            <span>Disputes</span>
-          </Link>
-          <Link href="/dashboard/admin/operations" className="admin-nav-link">
-            <Settings2 className="h-5 w-5" />
-            <span>Operations</span>
-          </Link>
-        </nav>
-
-        <div className="px-4 mt-auto">
-          <Link
-            href="/dashboard/admin/audit"
-            className="mb-6 flex w-full items-center justify-center gap-2 rounded-xl bg-[#C8F542] py-3 text-sm font-bold text-[#566E00] transition-opacity hover:opacity-90"
-          >
-            <ClipboardList className="h-4 w-4" />
-            Generate Report
-          </Link>
-
-          <div className="space-y-1 border-t border-[#C4C9AF] dark:border-[#2A3550]/20 pt-6">
-            <Link href="/dashboard/settings" className="admin-nav-link !px-4 !py-2">
-              <HelpCircle className="h-5 w-5" />
-              <span>Help Center</span>
-            </Link>
-            <Link href="/auth/login" className="admin-nav-link !px-4 !py-2 text-[#BA1A1A]">
-              <LogOut className="h-5 w-5" />
-              <span>Logout</span>
-            </Link>
+    <RoleScopedAdminShell
+      role={session.user.role}
+      title="Finance Overview"
+      subtitle="Real-time monitoring of global fund movements and exception handling."
+      activeHref="/dashboard/admin/finance"
+      topActions={
+        <div className="flex items-center gap-4">
+          <div className="inline-flex items-center gap-2 rounded-full bg-[#EDEFE8] dark:bg-[#111A42] px-4 py-2">
+            <span className="h-2 w-2 animate-pulse rounded-full bg-[#006E2D]" />
+            <span className="text-xs font-bold uppercase tracking-[0.2em] text-[#006E2D]">
+              Live System Health
+            </span>
+          </div>
+          <div className="flex items-center -space-x-2">
+            <div className="flex h-10 w-10 items-center justify-center rounded-full border-2 border-[#F8FAF3] bg-[#1E2430] text-[10px] font-bold text-white">
+              {session.user.name?.[0]?.toUpperCase() || "A"}
+            </div>
+            <div className="flex h-10 w-10 items-center justify-center rounded-full border-2 border-[#F8FAF3] bg-[#1E2430] text-[10px] font-bold text-white">
+              F
+            </div>
+            <div className="flex h-10 w-10 items-center justify-center rounded-full border-2 border-[#F8FAF3] bg-[#E1E3DD] dark:bg-[#1B2540] text-[10px] font-bold text-[#444935] dark:text-[#9EA8CC]">
+              +4
+            </div>
           </div>
         </div>
-      </aside>
-
-      <main className="min-h-screen p-6 md:ml-64 md:p-8 lg:p-12">
+      }
+    >
+      <div className="p-6 md:p-8 lg:p-12">
         <header className="mb-12 flex flex-col gap-6 md:flex-row md:items-end md:justify-between">
           <div>
             <h1 className="font-headline text-6xl font-extrabold tracking-tighter md:text-7xl">Finance Overview</h1>
@@ -670,7 +633,7 @@ export default async function AdminFinancePage({
             </div>
           </div>
         </section>
-      </main>
+      </div>
 
       <button
         type="button"
@@ -679,23 +642,7 @@ export default async function AdminFinancePage({
         <span className="text-4xl leading-none">+</span>
       </button>
 
-      <style>{`
-        .admin-nav-link {
-          display: flex;
-          align-items: center;
-          gap: 0.75rem;
-          padding: 0.75rem 1.5rem;
-          color: rgb(25 28 24 / 0.7);
-          font-weight: 500;
-          font-size: 0.875rem;
-          transition: transform 200ms, background-color 200ms;
-        }
-        .admin-nav-link:hover {
-          transform: translateX(0.25rem);
-          background: rgb(248 250 243 / 0.5);
-        }
-      `}</style>
-    </div>
+    </RoleScopedAdminShell>
   );
 }
 

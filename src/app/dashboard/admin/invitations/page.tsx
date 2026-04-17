@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { AdminInvitationStatus, Prisma, UserRole } from "@prisma/client";
 import { Bell, CalendarDays, ChevronLeft, ChevronRight, Plus, Search, Settings } from "lucide-react";
 import { EmptyStateCard } from "@/app/_components/empty-states";
+import { RoleScopedAdminShell } from "@/app/dashboard/admin/_components/role-shell";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { invitationRoleLabel } from "@/lib/admin-invitations";
@@ -126,15 +127,22 @@ export default async function AdminInvitationsQueuePage({
   );
   if (!canManageInvitations) {
     return (
-      <div className="min-h-screen bg-[#F8FAF3] dark:bg-[#050813] dark:bg-[#0B1020] p-6 md:p-10">
-        <EmptyStateCard
-          variant="no-permission"
-          title="No permission to manage invitation queue"
-          description="Your current role can view IAM dashboards but cannot manage admin invitations."
-          primaryAction={{ label: "Return to Allowed Area", href: "/dashboard/admin/operations" }}
-          secondaryAction={{ label: "Back to Users", href: "/dashboard/admin/users" }}
-        />
-      </div>
+      <RoleScopedAdminShell
+        role={session.user.role}
+        title="Invitation Queue"
+        subtitle="Monitor and manage access invitations with real backend lifecycle state."
+        activeHref="/dashboard/admin/invitations"
+      >
+        <div className="p-6 md:p-10">
+          <EmptyStateCard
+            variant="no-permission"
+            title="No permission to manage invitation queue"
+            description="Your current role can view IAM dashboards but cannot manage admin invitations."
+            primaryAction={{ label: "Return to Allowed Area", href: "/dashboard/admin/operations" }}
+            secondaryAction={{ label: "Back to Users", href: "/dashboard/admin/users" }}
+          />
+        </div>
+      </RoleScopedAdminShell>
     );
   }
 
@@ -217,41 +225,22 @@ export default async function AdminInvitationsQueuePage({
   }).filter((value, idx, arr) => value >= 1 && value <= totalPages && arr.indexOf(value) === idx);
 
   return (
-    <div className="flex min-h-screen bg-[#F8FAF3] dark:bg-[#050813] dark:bg-[#0B1020] text-[#191C18] dark:text-[#EFF2EB]">
-      <aside className="hidden h-screen w-72 shrink-0 flex-col gap-2 bg-[#F2F4ED] dark:bg-[#0B1227] dark:bg-[#11192B] py-8 md:flex">
-        <div className="mb-10 flex items-center gap-3 px-8">
-          <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#C8F542]">
-            <Search className="h-4 w-4 text-[#4F6600]" />
-          </div>
-          <div>
-            <h1 className="font-headline text-3xl font-bold leading-none">SureDeal</h1>
-            <p className="mt-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-[#747963] dark:text-[#8B97B5]">High-Confidence IAM</p>
-          </div>
-        </div>
-
-        <nav className="flex-grow">
-          <Link href="/dashboard/admin/users" className="mx-4 flex items-center gap-3 px-4 py-3 text-[#191C18] dark:text-[#EFF2EB]/70">
-            Identity Hub
-          </Link>
-          <Link href="/dashboard/admin/invitations" className="mx-4 flex items-center gap-3 rounded-full bg-[#C8F542] px-4 py-3 font-bold text-[#191C18] dark:text-[#EFF2EB]">
-            Access Control
-          </Link>
-          <Link href="/dashboard/admin/operations" className="mx-4 flex items-center gap-3 px-4 py-3 text-[#191C18] dark:text-[#EFF2EB]/70">
-            System Health
-          </Link>
-        </nav>
-
-        <div className="px-8 pb-2">
-          <Link
-            href="/dashboard/admin/users/invite"
-            className="flex w-full items-center justify-center rounded-full bg-white dark:bg-[#111A42] dark:bg-[#121a2f] px-4 py-4 font-bold shadow-sm"
-          >
-            Invite Admin
-          </Link>
-        </div>
-      </aside>
-
-      <main className="min-w-0 flex-grow">
+    <RoleScopedAdminShell
+      role={session.user.role}
+      title="Invitation Queue"
+      subtitle="Monitor and manage access invitations with real backend lifecycle state."
+      activeHref="/dashboard/admin/invitations"
+      topActions={
+        <Link
+          href="/dashboard/admin/users/invite"
+          className="inline-flex items-center gap-2 rounded-full bg-[#191C18] px-5 py-2.5 text-xs font-bold uppercase tracking-[0.12em] text-white shadow-sm"
+        >
+          <Plus className="h-4 w-4" />
+          Invite Admin
+        </Link>
+      }
+    >
+      <div className="min-w-0">
         <header className="sticky top-0 z-40 flex items-center justify-between bg-[#F8FAF3] dark:bg-[#050813] dark:bg-[#0B1020]/70 px-8 py-4 backdrop-blur-2xl">
           <div className="flex items-center gap-8">
             <form method="get" className="relative">
@@ -526,8 +515,8 @@ export default async function AdminInvitationsQueuePage({
         >
           <Plus className="h-7 w-7" />
         </Link>
-      </main>
-    </div>
+      </div>
+    </RoleScopedAdminShell>
   );
 }
 

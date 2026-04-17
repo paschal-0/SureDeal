@@ -26,7 +26,7 @@ type DashboardTab = {
 };
 
 interface RoleScopedAdminShellProps {
-  role: UserRole;
+  role: UserRole | undefined;
   title: string;
   subtitle: string;
   activeHref: string;
@@ -40,10 +40,15 @@ function isNavItemActive(activeHref: string, href: string) {
 }
 
 function navIcon(href: string) {
+  if (href.includes("/trust")) return <Gavel className="h-4 w-4" />;
   if (href.includes("/disputes")) return <Gavel className="h-4 w-4" />;
+  if (href.includes("/risk/reviews")) return <ShieldCheck className="h-4 w-4" />;
   if (href.includes("/kyc")) return <ShieldCheck className="h-4 w-4" />;
   if (href.includes("/finance")) return <Wallet className="h-4 w-4" />;
+  if (href.includes("/reconciliation")) return <Wallet className="h-4 w-4" />;
+  if (href.includes("/incidents")) return <Settings2 className="h-4 w-4" />;
   if (href.includes("/operations")) return <Settings2 className="h-4 w-4" />;
+  if (href.includes("/compliance")) return <ClipboardList className="h-4 w-4" />;
   if (href.includes("/audit")) return <ClipboardList className="h-4 w-4" />;
   if (href.includes("/users/invite")) return <UserPlus className="h-4 w-4" />;
   if (href.includes("/users")) return <Users className="h-4 w-4" />;

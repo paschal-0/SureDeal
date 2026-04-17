@@ -1,18 +1,7 @@
-import Link from "next/link";
 import { redirect } from "next/navigation";
 import { KycStatus } from "@prisma/client";
-import {
-  Bell,
-  HelpCircle,
-  LayoutDashboard,
-  LineChart,
-  ReceiptText,
-  Search,
-  Settings,
-  Shield,
-  ShieldCheck,
-  Wallet,
-} from "lucide-react";
+import { Bell, Search, Settings } from "lucide-react";
+import { RoleScopedAdminShell } from "@/app/dashboard/admin/_components/role-shell";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { decryptNullable } from "@/lib/encryption";
@@ -157,7 +146,13 @@ export default async function AdminKycDeepReviewPage({
   ];
 
   return (
-    <div className="min-h-screen bg-[#F8FAF3] dark:bg-[#050813] text-[#191C18] dark:text-[#EFF2EB]">
+    <RoleScopedAdminShell
+      role={session.user.role}
+      title="KYC Deep Review"
+      subtitle="Review identity submissions, risk metadata, and audit trail before final KYC decision."
+      activeHref="/dashboard/admin/kyc"
+    >
+      <div className="min-h-screen bg-[#F8FAF3] dark:bg-[#050813] text-[#191C18] dark:text-[#EFF2EB]">
       <header className="sticky top-0 z-50 flex items-center justify-between bg-[#F2F4ED] dark:bg-[#0B1227]/90 px-6 py-3 backdrop-blur-2xl">
         <div className="flex items-center gap-6">
           <span className="font-headline text-2xl font-bold tracking-tight">SureDeal</span>
@@ -182,60 +177,7 @@ export default async function AdminKycDeepReviewPage({
           </div>
         </div>
       </header>
-
-      <div className="flex">
-        <aside className="fixed left-0 top-16 z-40 hidden h-[calc(100vh-64px)] w-64 flex-col gap-2 bg-[#F2F4ED] dark:bg-[#0B1227] p-6 lg:flex">
-          <div className="mb-8 px-4">
-            <div className="mb-1 flex items-center gap-3">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#C8F542]">
-                <Shield className="h-5 w-5 text-[#566E00]" />
-              </div>
-              <span className="font-headline text-lg font-extrabold">Bright Trust</span>
-            </div>
-            <p className="ml-11 text-xs font-medium text-[#747963] dark:text-[#8B97B5]">Institutional Grade</p>
-          </div>
-
-          <nav className="space-y-1">
-            <Link href="/dashboard/admin/operations" className="admin-sub-nav-link">
-              <LayoutDashboard className="h-5 w-5" />
-              <span>Dashboard</span>
-            </Link>
-            <Link
-              href="/dashboard/admin/kyc"
-              className="flex items-center gap-3 rounded-full bg-[#C8F542] px-4 py-2 text-sm font-bold text-[#191C18] dark:text-[#EFF2EB] shadow-sm"
-            >
-              <ShieldCheck className="h-5 w-5" />
-              <span>Security</span>
-            </Link>
-            <Link href="/dashboard/admin/audit" className="admin-sub-nav-link">
-              <LineChart className="h-5 w-5" />
-              <span>Analytics</span>
-            </Link>
-            <Link href="/dashboard/transactions" className="admin-sub-nav-link">
-              <ReceiptText className="h-5 w-5" />
-              <span>Transactions</span>
-            </Link>
-            <Link href="/dashboard/escrows" className="admin-sub-nav-link">
-              <Wallet className="h-5 w-5" />
-              <span>Vault</span>
-            </Link>
-          </nav>
-
-          <div className="mt-auto space-y-1 pt-6">
-            <Link
-              href="/dashboard/escrows/new"
-              className="block w-full rounded-xl bg-[#191C18] py-3 text-center text-sm font-bold text-[#F8FAF3] transition-transform hover:scale-[0.98]"
-            >
-              New Transaction
-            </Link>
-            <Link href="/dashboard/settings" className="admin-sub-nav-link !px-4 !py-2">
-              <HelpCircle className="h-5 w-5" />
-              <span>Help Center</span>
-            </Link>
-          </div>
-        </aside>
-
-        <main className="mb-32 w-full p-4 md:p-8 lg:ml-64">
+      <main className="mb-32 w-full p-4 md:p-8">
           <div className="mb-8 flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
             <div>
               <div className="mb-2 flex flex-wrap items-center gap-2">
@@ -301,24 +243,7 @@ export default async function AdminKycDeepReviewPage({
           />
         </main>
       </div>
-
-      <style>{`
-        .admin-sub-nav-link {
-          display: flex;
-          align-items: center;
-          gap: 0.75rem;
-          padding: 0.5rem 1rem;
-          color: rgb(25 28 24 / 0.5);
-          transition: transform 300ms, color 300ms;
-          font-size: 0.875rem;
-          font-weight: 600;
-        }
-        .admin-sub-nav-link:hover {
-          transform: translateX(0.25rem);
-          color: #006c52;
-        }
-      `}</style>
-    </div>
+    </RoleScopedAdminShell>
   );
 }
 

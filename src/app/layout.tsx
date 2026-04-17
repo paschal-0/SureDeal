@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { JetBrains_Mono, Manrope, Sora } from "next/font/google";
+import Script from "next/script";
 import "./globals.css";
 import { ThemeToggle } from "@/app/_components/theme-toggle";
 import { SignOutButton } from "@/app/_components/sign-out-button";
@@ -50,21 +51,7 @@ export default function RootLayout({
       <body
         className={`${sora.variable} ${manrope.variable} ${jetBrainsMono.variable} font-body antialiased`}
       >
-        <script
-          dangerouslySetInnerHTML={{
-            __html: `(() => {
-              try {
-                const key = 'suredeal-theme';
-                const stored = localStorage.getItem(key);
-                const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-                const theme = stored === 'light' || stored === 'dark' ? stored : (prefersDark ? 'dark' : 'light');
-                const root = document.documentElement;
-                root.classList.toggle('dark', theme === 'dark');
-                root.setAttribute('data-theme', theme);
-              } catch {}
-            })();`,
-          }}
-        />
+        <Script src="/theme-init.js" strategy="beforeInteractive" />
         <ThemeToggle />
         <SignOutButton />
         {children}

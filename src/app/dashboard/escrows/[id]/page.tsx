@@ -214,12 +214,14 @@ export default async function EscrowDetailPage({ params }: { params: Promise<{ i
             <Link href="/dashboard/notifications">
               <Bell className="h-5 w-5 text-[#444935] dark:text-[#9EA8CC]" />
             </Link>
-            <Link
-              href="/dashboard/escrows/new"
-              className="hidden rounded-full bg-[#C8F542] px-6 py-2.5 text-sm font-bold text-[#566E00] md:inline-flex"
-            >
-              Create Deal
-            </Link>
+            {!isAdmin ? (
+              <Link
+                href="/dashboard/escrows/new"
+                className="hidden rounded-full bg-[#C8F542] px-6 py-2.5 text-sm font-bold text-[#566E00] md:inline-flex"
+              >
+                Create Deal
+              </Link>
+            ) : null}
             <Link
               href="/dashboard/settings"
               className="flex h-10 w-10 items-center justify-center rounded-full bg-[#0A2442] text-sm font-bold text-white ring-2 ring-[#C8F542]"
@@ -323,12 +325,14 @@ export default async function EscrowDetailPage({ params }: { params: Promise<{ i
             </div>
 
             {latestDispute && latestDisputeThread ? (
-              <DisputeThreadClient
-                disputeId={latestDispute.id}
-                currentUserId={userId}
-                viewerIsAdmin={isAdmin}
-                initialThread={latestDisputeThread}
-              />
+              <section id="dispute-thread">
+                <DisputeThreadClient
+                  disputeId={latestDispute.id}
+                  currentUserId={userId}
+                  viewerIsAdmin={isAdmin}
+                  initialThread={latestDisputeThread}
+                />
+              </section>
             ) : null}
 
             <section className="rounded-[32px] border border-dashed border-[#C4C9AF] dark:border-[#2A3550] bg-[#FFF8F8] p-8">
@@ -441,13 +445,19 @@ export default async function EscrowDetailPage({ params }: { params: Promise<{ i
                 </div>
               </div>
 
-              <button
-                type="button"
+              <Link
+                href={
+                  latestDispute
+                    ? `/dashboard/escrows/${escrow.id}#dispute-thread`
+                    : canOpenDispute
+                      ? `/dashboard/escrows/${escrow.id}/dispute`
+                      : `/dashboard/disputes`
+                }
                 className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-full border border-[#C4C9AF] dark:border-[#2A3550] py-3 text-sm font-bold text-[#191C18] dark:text-[#EFF2EB] transition-colors hover:bg-[#F2F4ED] dark:bg-[#0B1227]"
               >
                 <MessageSquareIcon />
-                Secure Message
-              </button>
+                {latestDispute ? "Open Dispute Thread" : "Secure Message"}
+              </Link>
             </section>
 
             <section className="rounded-[32px] bg-white dark:bg-[#111A42] p-8 shadow-sm">

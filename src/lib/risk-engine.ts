@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { type KycStatus } from "@prisma/client";
 import { writeAdminAuditLog } from "./audit-log";
 import { db } from "./db";
+import { createRiskReviewCase } from "./risk-review";
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -522,6 +523,26 @@ export async function runRiskAssessment(input: RiskAssessmentInput): Promise<Ris
   });
 
   if (decision.action !== "ALLOW") {
+    await createRiskReviewCase({
+      actorId: input.actorId,
+      subjectUserId,
+      event: input.event,
+      action: decision.action,
+      score: decision.score,
+      summary: decision.summary,
+      triggeredRules: decision.triggeredRules.map((rule) => ({
+        ruleId: rule.ruleId,
+        points: rule.points,
+        reason: rule.reason,
+        metadata: rule.metadata,
+      })),
+      source: input.source,
+      resourceId: input.resourceId,
+      ipAddress,
+      userAgent: input.userAgent,
+      now,
+    });
+
     await writeAdminAuditLog({
       actorId: input.actorId,
       action:

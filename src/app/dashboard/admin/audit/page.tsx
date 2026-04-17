@@ -5,6 +5,7 @@ import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { hasAdminPermission } from "@/lib/rbac";
 import { EmptyStateCard } from "@/app/_components/empty-states";
+import { RoleScopedAdminShell } from "@/app/dashboard/admin/_components/role-shell";
 import {
   Activity,
   AlertCircle,
@@ -242,73 +243,23 @@ export default async function AdminAuditPage({
   const exportHref = `data:text/csv;charset=utf-8,${encodeURIComponent(csvContent)}`;
 
   return (
-    <div className="relative min-h-screen bg-[#F8FAF3] dark:bg-[#050813] text-[#191C18] dark:text-[#EFF2EB]">
-      <aside className="fixed left-0 top-0 z-40 hidden h-screen w-64 flex-col bg-[#F2F4ED] dark:bg-[#0B1227] py-6 md:flex">
-        <div className="px-6 py-8 text-3xl font-bold tracking-tighter">SureDeal Admin</div>
-
-        <nav className="flex flex-1 flex-col gap-1">
-          <Link href="/dashboard/admin/operations" className="admin-nav-link">
-            <LayoutDashboard className="h-5 w-5" />
-            <span>Overview</span>
-          </Link>
-          <Link href="/dashboard/escrows" className="admin-nav-link">
-            <Wallet className="h-5 w-5" />
-            <span>Escrows</span>
-          </Link>
-          <Link href="/dashboard/transactions" className="admin-nav-link">
-            <ReceiptText className="h-5 w-5" />
-            <span>Transactions</span>
-          </Link>
-          <Link href="/dashboard/admin/kyc" className="admin-nav-link">
-            <ShieldCheck className="h-5 w-5" />
-            <span>KYC Queue</span>
-          </Link>
-          <Link href="/dashboard/admin/disputes" className="admin-nav-link">
-            <Gavel className="h-5 w-5" />
-            <span>Disputes</span>
-          </Link>
-          <Link
-            href="/dashboard/admin/audit"
-            className="mr-4 flex items-center gap-3 rounded-r-full bg-[#C8F542] px-6 py-3 text-sm font-bold text-[#191C18] dark:text-[#EFF2EB]"
-          >
-            <Settings2 className="h-5 w-5" />
-            <span>Operations</span>
-          </Link>
-        </nav>
-
-        <div className="mb-6 px-4">
-          <a
-            href={exportHref}
-            download={`audit-log-page-${page}.csv`}
-            className="flex w-full items-center justify-center gap-2 rounded-full bg-[#C8F542] py-3 font-bold text-[#566E00] transition-opacity hover:opacity-90"
-          >
-            <Download className="h-4 w-4" />
-            Generate Report
-          </a>
-        </div>
-
-        <div className="mt-auto border-t border-[#C4C9AF] dark:border-[#2A3550]/25 pt-4">
-          <div className="mb-2 flex items-center gap-3 px-6 py-4">
-            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-white dark:bg-[#111A42] text-sm font-bold text-[#191C18] dark:text-[#EFF2EB]">
-              {session.user.name?.[0]?.toUpperCase() || "A"}
-            </div>
-            <div>
-              <div className="text-xs font-bold text-[#191C18] dark:text-[#EFF2EB]">Admin Avatar</div>
-              <div className="text-[10px] text-[#747963] dark:text-[#8B97B5]">System Controller</div>
-            </div>
-          </div>
-          <Link href="/dashboard/settings" className="admin-nav-link !py-2">
-            <BadgeHelp className="h-5 w-5" />
-            <span>Help Center</span>
-          </Link>
-          <Link href="/auth/login" className="admin-nav-link !py-2">
-            <LogOut className="h-5 w-5" />
-            <span>Logout</span>
-          </Link>
-        </div>
-      </aside>
-
-      <main className="min-h-screen p-6 md:ml-64 md:p-8">
+    <RoleScopedAdminShell
+      role={session.user.role}
+      title="Audit Logs"
+      subtitle="Comprehensive system history and action compliance records."
+      activeHref="/dashboard/admin/audit"
+      topActions={
+        <a
+          href={exportHref}
+          download={`audit-log-page-${page}.csv`}
+          className="inline-flex items-center gap-2 rounded-full bg-[#C8F542] px-4 py-2 text-sm font-bold text-[#566E00] transition-opacity hover:opacity-90"
+        >
+          <Download className="h-4 w-4" />
+          Generate Report
+        </a>
+      }
+    >
+      <div className="p-6 md:p-8">
         <header className="mb-12 flex flex-col justify-between gap-6 md:flex-row md:items-end">
           <div>
             <h1 className="font-headline text-6xl font-extrabold tracking-tighter md:text-7xl">Audit Log</h1>
@@ -629,30 +580,14 @@ export default async function AdminAuditPage({
             <span className="text-sm tracking-tight">Export Data</span>
           </a>
         </div>
-      </main>
+      </div>
 
       <div className="pointer-events-none fixed inset-0 -z-10 overflow-hidden">
         <div className="absolute -right-1/4 -top-1/4 h-[600px] w-[600px] rounded-full bg-[#C8F542]/10 blur-[120px]" />
         <div className="absolute -bottom-1/4 -left-1/4 h-[600px] w-[600px] rounded-full bg-[#73FCCF]/10 blur-[120px]" />
       </div>
 
-      <style>{`
-        .admin-nav-link {
-          display: flex;
-          align-items: center;
-          gap: 0.75rem;
-          padding: 0.75rem 1.5rem;
-          color: rgb(25 28 24 / 0.7);
-          font-weight: 500;
-          font-size: 0.875rem;
-          transition: transform 200ms, background-color 200ms;
-        }
-        .admin-nav-link:hover {
-          transform: translateX(0.25rem);
-          background: rgb(248 250 243 / 0.5);
-        }
-      `}</style>
-    </div>
+    </RoleScopedAdminShell>
   );
 }
 

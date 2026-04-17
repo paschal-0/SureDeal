@@ -209,8 +209,10 @@ export default async function TrustAdminDashboardPage() {
 
   const tabs = [
     { label: "Dispute Queue", active: true },
+    { label: "Assignment Board", href: "/dashboard/admin/trust/assignment", active: false },
     { label: "KYC Queue", href: "/dashboard/admin/kyc", active: false },
-    { label: "High Risk", href: "/dashboard/admin/disputes?status=ESCALATED", active: false },
+    { label: "High Risk", href: "/dashboard/admin/trust/high-risk", active: false },
+    { label: "SLA & Quality", href: "/dashboard/admin/trust/quality", active: false },
   ];
 
   const monitorName = focusKyc?.name || "Priority User";

@@ -7,7 +7,6 @@ export default async function LoginPage({
     registered?: string;
     verified?: string;
     reset?: string;
-    inviteToken?: string;
     accept?: string;
   }>;
 }) {
@@ -18,7 +17,6 @@ export default async function LoginPage({
       registered={params.registered === "true"}
       verified={params.verified === "true"}
       passwordReset={params.reset === "true"}
-      inviteToken={params.inviteToken}
       acceptInvite={params.accept === "true"}
     />
   );

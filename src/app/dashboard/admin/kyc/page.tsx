@@ -5,21 +5,14 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  ClipboardList,
   Filter,
-  Gavel,
-  HelpCircle,
-  LayoutDashboard,
-  LogOut,
-  ReceiptText,
-  Settings2,
   ShieldCheck,
-  Wallet,
 } from "lucide-react";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { ADMIN_ROLES, hasAdminPermission } from "@/lib/rbac";
 import { EmptyStateCard } from "@/app/_components/empty-states";
+import { RoleScopedAdminShell } from "@/app/dashboard/admin/_components/role-shell";
 import { AdminKycActions } from "./actions-client";
 
 const PAGE_SIZE = 12;
@@ -228,72 +221,21 @@ export default async function AdminKycQueuePage({
   const successRate = totalUsersCount > 0 ? (verifiedUsersCount / totalUsersCount) * 100 : 0;
 
   return (
-    <div className="min-h-screen bg-[#F8FAF3] dark:bg-[#050813] text-[#191C18] dark:text-[#EFF2EB]">
-      <aside className="fixed left-0 top-0 z-40 hidden h-screen w-64 flex-col bg-[#F2F4ED] dark:bg-[#0B1227] py-6 md:flex">
-        <div className="px-6 py-8 text-4xl font-bold tracking-tighter">SureDeal Admin</div>
-
-        <nav className="flex flex-1 flex-col gap-1">
-          <Link href="/dashboard/admin/operations" className="admin-nav-link">
-            <LayoutDashboard className="h-5 w-5" />
-            <span>Overview</span>
-          </Link>
-          <Link href="/dashboard/escrows" className="admin-nav-link">
-            <Wallet className="h-5 w-5" />
-            <span>Escrows</span>
-          </Link>
-          <Link href="/dashboard/transactions" className="admin-nav-link">
-            <ReceiptText className="h-5 w-5" />
-            <span>Transactions</span>
-          </Link>
-          <Link
-            href="/dashboard/admin/kyc"
-            className="mr-4 flex items-center gap-3 rounded-r-full bg-[#C8F542] px-6 py-3 text-sm font-bold text-[#191C18] dark:text-[#EFF2EB]"
-          >
-            <ShieldCheck className="h-5 w-5" />
-            <span>KYC Queue</span>
-          </Link>
-          <Link href="/dashboard/admin/disputes" className="admin-nav-link">
-            <Gavel className="h-5 w-5" />
-            <span>Disputes</span>
-          </Link>
-          <Link href="/dashboard/admin/audit" className="admin-nav-link">
-            <Settings2 className="h-5 w-5" />
-            <span>Operations</span>
-          </Link>
-        </nav>
-
-        <div className="mb-8 px-6">
-          <Link
-            href="/dashboard/admin/audit"
-            className="flex w-full items-center justify-center gap-2 rounded-full bg-[#C8F542] py-3 font-bold text-[#191C18] dark:text-[#EFF2EB] transition-opacity hover:opacity-90"
-          >
-            <ClipboardList className="h-4 w-4" />
-            Generate Report
-          </Link>
-        </div>
-
-        <div className="border-t border-[#C4C9AF] dark:border-[#2A3550]/20 px-6 pt-6">
-          <div className="mb-6 flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-white dark:bg-[#111A42] text-sm font-bold">
-              {session.user.name?.[0]?.toUpperCase() || "A"}
-            </div>
-            <div>
-              <p className="font-bold text-[#191C18] dark:text-[#EFF2EB]">{session.user.name || "System Controller"}</p>
-              <p className="text-xs text-[#191C18] dark:text-[#EFF2EB]/50">SureDeal Admin</p>
-            </div>
-          </div>
-          <Link href="/dashboard/settings" className="admin-nav-link !px-0 !py-2">
-            <HelpCircle className="h-5 w-5" />
-            <span>Help Center</span>
-          </Link>
-          <Link href="/auth/login" className="admin-nav-link !px-0 !py-2 text-[#BA1A1A]">
-            <LogOut className="h-5 w-5" />
-            <span>Logout</span>
-          </Link>
-        </div>
-      </aside>
-
-      <main className="p-6 md:ml-64 md:p-10">
+    <RoleScopedAdminShell
+      role={session.user.role}
+      title="KYC Review Queue"
+      subtitle="Review and verify high-priority identity documentation. Ensure all risk flags are cleared before approving user access to escrow services."
+      activeHref="/dashboard/admin/kyc"
+      topActions={
+        <Link
+          href="/dashboard/admin/audit"
+          className="inline-flex items-center justify-center rounded-full border border-[#C4C9AF]/40 bg-white px-5 py-2.5 text-xs font-bold uppercase tracking-[0.12em] text-[#444935] shadow-sm transition-colors hover:bg-[#E7E9E2] dark:border-[#2A3550]/30 dark:bg-[#111A42] dark:text-[#9EA8CC] dark:hover:bg-[#171F3D]"
+        >
+          Generate Report
+        </Link>
+      }
+    >
+      <div className="p-6 md:p-10">
         <header className="mb-12 flex flex-col justify-between gap-6 md:flex-row md:items-end">
           <div>
             <h1 className="font-headline text-6xl font-extrabold tracking-tighter md:text-7xl">
@@ -547,25 +489,8 @@ export default async function AdminKycQueuePage({
             </button>
           </div>
         </section>
-      </main>
-
-      <style>{`
-        .admin-nav-link {
-          display: flex;
-          align-items: center;
-          gap: 0.75rem;
-          padding: 0.75rem 1.5rem;
-          color: rgb(25 28 24 / 0.7);
-          font-weight: 500;
-          font-size: 0.875rem;
-          transition: transform 200ms, background-color 200ms;
-        }
-        .admin-nav-link:hover {
-          transform: translateX(0.25rem);
-          background: rgb(248 250 243 / 0.5);
-        }
-      `}</style>
-    </div>
+      </div>
+    </RoleScopedAdminShell>
   );
 }
 

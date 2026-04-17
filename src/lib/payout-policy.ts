@@ -1,6 +1,7 @@
 import { db } from "./db";
 
 const DEFAULT_APPROVAL_THRESHOLD_KOBO = BigInt(5_000_000); // NGN 50,000
+const DEFAULT_SECOND_APPROVAL_THRESHOLD_KOBO = BigInt(25_000_000); // NGN 250,000
 const DEFAULT_MAX_RETRY_ATTEMPTS = 5;
 const DEFAULT_FREEZE_THRESHOLD_KOBO = BigInt(100_000); // NGN 1,000
 
@@ -18,8 +19,26 @@ export function getPayoutApprovalThresholdKobo() {
   );
 }
 
+export function getPayoutSecondaryApprovalThresholdKobo() {
+  const primary = getPayoutApprovalThresholdKobo();
+  const secondary = parseBigIntEnv(
+    process.env.PAYOUT_SECOND_APPROVAL_THRESHOLD_KOBO,
+    DEFAULT_SECOND_APPROVAL_THRESHOLD_KOBO
+  );
+  if (secondary < primary) return primary;
+  return secondary;
+}
+
+export function getRequiredPayoutApprovals(payoutAmountKobo: bigint) {
+  const primary = getPayoutApprovalThresholdKobo();
+  if (payoutAmountKobo < primary) return 0;
+  const secondary = getPayoutSecondaryApprovalThresholdKobo();
+  if (payoutAmountKobo >= secondary) return 2;
+  return 1;
+}
+
 export function shouldRequirePayoutApproval(payoutAmountKobo: bigint) {
-  return payoutAmountKobo >= getPayoutApprovalThresholdKobo();
+  return getRequiredPayoutApprovals(payoutAmountKobo) > 0;
 }
 
 export function getPayoutMaxRetryAttempts() {

@@ -1,8 +1,9 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { AdminInvitationStatus } from "@prisma/client";
-import { Bell, Fingerprint, HelpCircle, KeyRound, Settings, ShieldCheck, Users2 } from "lucide-react";
+import { Bell, Settings } from "lucide-react";
 import { EmptyStateCard } from "@/app/_components/empty-states";
+import { RoleScopedAdminShell } from "@/app/dashboard/admin/_components/role-shell";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { ADMIN_ROLES, hasAdminPermission, hasAdminRole } from "@/lib/rbac";
@@ -40,63 +41,13 @@ export default async function AdminInviteComposerPage() {
   ];
 
   return (
-    <div className="flex min-h-screen bg-[#F8FAF3] dark:bg-[#050813] dark:bg-[#0B1020] text-[#191C18] dark:text-[#EFF2EB]">
-      <aside className="fixed left-0 top-0 z-40 hidden h-screen w-72 flex-col gap-2 bg-[#F2F4ED] dark:bg-[#0B1227] dark:bg-[#11192B] py-8 md:flex">
-        <div className="mb-8 px-8">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-r from-[#C8F542] to-[#3ECFA5] text-[#161F00]">
-              <Fingerprint className="h-5 w-5" />
-            </div>
-            <div>
-              <h1 className="font-headline text-3xl font-bold text-[#191C18] dark:text-[#EFF2EB]">SureDeal</h1>
-              <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#747963] dark:text-[#8B97B5]">Admin Console</p>
-            </div>
-          </div>
-        </div>
-
-        <nav className="flex-1 space-y-1">
-          <Link href="/dashboard/admin/users" className="mx-4 flex items-center gap-3 rounded-full px-4 py-3 text-[#191C18] dark:text-[#EFF2EB]/70">
-            <Fingerprint className="h-4 w-4" />
-            <span className="font-medium">Identity Hub</span>
-          </Link>
-          <span className="mx-4 flex items-center gap-3 rounded-full bg-[#C8F542] px-4 py-3 font-bold text-[#191C18] dark:text-[#EFF2EB]">
-            <ShieldCheck className="h-4 w-4" />
-            <span>Access Control</span>
-          </span>
-          <span className="mx-4 flex items-center gap-3 rounded-full px-4 py-3 text-[#191C18] dark:text-[#EFF2EB]/70">
-            <Users2 className="h-4 w-4" />
-            <span className="font-medium">Security Groups</span>
-          </span>
-          <span className="mx-4 flex items-center gap-3 rounded-full px-4 py-3 text-[#191C18] dark:text-[#EFF2EB]/70">
-            <KeyRound className="h-4 w-4" />
-            <span className="font-medium">API Keys</span>
-          </span>
-          <Link href="/dashboard/admin/operations" className="mx-4 flex items-center gap-3 rounded-full px-4 py-3 text-[#191C18] dark:text-[#EFF2EB]/70">
-            <Settings className="h-4 w-4" />
-            <span className="font-medium">System Health</span>
-          </Link>
-        </nav>
-
-        <div className="mt-auto space-y-1 border-t border-[#C4C9AF] dark:border-[#2A3550]/15 dark:border-[#2A3550] px-4 pt-6">
-          <span className="flex items-center gap-3 rounded-full px-4 py-3 text-[#191C18] dark:text-[#EFF2EB]/70">
-            <HelpCircle className="h-4 w-4" />
-            <span className="font-medium">Support</span>
-          </span>
-          <span className="flex items-center gap-3 rounded-full px-4 py-3 text-[#191C18] dark:text-[#EFF2EB]/70">
-            <span className="font-medium">Documentation</span>
-          </span>
-          <div className="mt-4 px-4">
-            <Link
-              href="/dashboard/admin/users/invite"
-              className="flex w-full items-center justify-center gap-2 rounded-full bg-[#191C18] px-4 py-3 font-bold text-white"
-            >
-              Invite Admin
-            </Link>
-          </div>
-        </div>
-      </aside>
-
-      <main className="flex min-h-screen flex-1 flex-col md:ml-72">
+    <RoleScopedAdminShell
+      role={session.user.role}
+      title="Invite Admin"
+      subtitle="Provision secure access with scoped role assignments and controlled onboarding."
+      activeHref="/dashboard/admin/users/invite"
+    >
+      <div className="flex min-h-screen flex-1 flex-col">
         <header className="sticky top-0 z-50 flex w-full items-center justify-between bg-[#F8FAF3] dark:bg-[#050813] dark:bg-[#0B1020]/70 px-8 py-4 backdrop-blur-2xl">
           <div className="flex items-center gap-8">
             <span className="font-headline text-4xl font-bold tracking-tight">SureDeal</span>
@@ -164,8 +115,8 @@ export default async function AdminInviteComposerPage() {
             <p className="font-headline text-xs font-bold uppercase tracking-[0.2em]">SureDeal Institutional Infrastructure</p>
           </div>
         </footer>
-      </main>
-    </div>
+      </div>
+    </RoleScopedAdminShell>
   );
 }
 

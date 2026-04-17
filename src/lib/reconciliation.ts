@@ -18,6 +18,7 @@ import {
 } from "./payments";
 import { getPayoutFreezeThresholdKobo } from "./payout-policy";
 import { processPayoutOrchestrationQueue } from "./payout-orchestration";
+import { syncReconciliationReviewItems } from "./reconciliation-review";
 
 function isSuccessStatus(status?: string) {
     if (!status) return false;
@@ -360,6 +361,8 @@ export async function runFinancialReconciliation(options?: {
             },
         });
     }
+
+    await syncReconciliationReviewItems(summary);
 
     return summary;
 }

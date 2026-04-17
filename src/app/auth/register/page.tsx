@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
+import { LEGAL_POLICY_VERSION } from "@/lib/legal";
 import {
   CircleUserRound,
   Info,
@@ -24,6 +25,8 @@ export default function RegisterPage() {
     email: prefilledEmail,
     phone: "",
     password: "",
+    acceptTerms: false,
+    acceptPrivacy: false,
   });
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -35,7 +38,10 @@ export default function RegisterPage() {
       const res = await fetch("/api/auth/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(form),
+        body: JSON.stringify({
+          ...form,
+          policyVersion: LEGAL_POLICY_VERSION,
+        }),
       });
 
       const data = await res.json();
@@ -189,11 +195,48 @@ export default function RegisterPage() {
                 </p>
               </div>
 
+              <div className="space-y-3">
+                <label className="flex items-start gap-2 text-xs text-[#444935] dark:text-[#9EA8CC]">
+                  <input
+                    type="checkbox"
+                    checked={form.acceptTerms}
+                    onChange={(e) =>
+                      setForm((prev) => ({ ...prev, acceptTerms: e.target.checked }))
+                    }
+                    className="mt-0.5 h-4 w-4 rounded border-[#C4C9AF] text-[#4F6600] focus:ring-[#C8F542]"
+                  />
+                  <span>
+                    I agree to the{" "}
+                    <Link href="/legal/terms" className="font-semibold text-[#006C52] underline">
+                      Terms of Service
+                    </Link>
+                    .
+                  </span>
+                </label>
+                <label className="flex items-start gap-2 text-xs text-[#444935] dark:text-[#9EA8CC]">
+                  <input
+                    type="checkbox"
+                    checked={form.acceptPrivacy}
+                    onChange={(e) =>
+                      setForm((prev) => ({ ...prev, acceptPrivacy: e.target.checked }))
+                    }
+                    className="mt-0.5 h-4 w-4 rounded border-[#C4C9AF] text-[#4F6600] focus:ring-[#C8F542]"
+                  />
+                  <span>
+                    I agree to the{" "}
+                    <Link href="/legal/privacy" className="font-semibold text-[#006C52] underline">
+                      Privacy Policy
+                    </Link>
+                    .
+                  </span>
+                </label>
+              </div>
+
               <div className="flex flex-col space-y-6 pt-4">
                 <button
                   className="group relative h-16 w-full overflow-hidden rounded-full bg-[#C8F542] font-headline text-3xl font-bold text-[#566E00] shadow-xl shadow-[#C8F542]/20 transition-all hover:scale-[1.02] active:scale-95 md:text-2xl"
                   type="submit"
-                  disabled={loading}
+                  disabled={loading || !form.acceptTerms || !form.acceptPrivacy}
                 >
                   <div className="absolute inset-0 bg-gradient-to-br from-[#C8F542] to-[#73FCCF] opacity-0 transition-opacity duration-500 group-hover:opacity-100" />
                   <span className="relative z-10">
@@ -224,14 +267,20 @@ export default function RegisterPage() {
       <footer className="mx-auto flex w-full max-w-7xl flex-col items-center justify-between space-y-4 px-6 py-8 font-label text-[10px] uppercase tracking-[0.2em] text-[#444935] dark:text-[#9EA8CC]/40 md:flex-row md:space-y-0">
         <div>© 2024 SureDeal Financial Systems</div>
         <div className="flex space-x-8">
-          <a className="transition-colors hover:text-[#191C18] dark:text-[#EFF2EB]" href="#">
+          <a
+            className="transition-colors hover:text-[#191C18] dark:text-[#EFF2EB]"
+            href="/legal/privacy"
+          >
             Privacy Vault
           </a>
-          <a className="transition-colors hover:text-[#191C18] dark:text-[#EFF2EB]" href="#">
+          <a
+            className="transition-colors hover:text-[#191C18] dark:text-[#EFF2EB]"
+            href="/legal/terms"
+          >
             Terms of Trust
           </a>
-          <a className="transition-colors hover:text-[#191C18] dark:text-[#EFF2EB]" href="#">
-            Status: Nominal
+          <a className="transition-colors hover:text-[#191C18] dark:text-[#EFF2EB]" href="/status">
+            Policy {LEGAL_POLICY_VERSION}
           </a>
         </div>
       </footer>

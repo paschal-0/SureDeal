@@ -8,9 +8,11 @@ import { PrismaAdapter } from "@auth/prisma-adapter";
 import { AccountState, UserRole } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { db } from "./db";
+import { decryptNullable } from "./encryption";
 import { consumeRateLimit } from "./rate-limit";
 import { hasAdminRole } from "./rbac";
 import { runRiskAssessment } from "./risk-engine";
+import { verifyTotpCode } from "./totp";
 
 const LOGIN_ATTEMPT_LIMIT = 10;
 const LOGIN_ATTEMPT_WINDOW_MS = 15 * 60 * 1000;
@@ -29,6 +31,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
             credentials: {
                 email: { label: "Email", type: "email" },
                 password: { label: "Password", type: "password" },
+                otp: { label: "OTP", type: "text" },
             },
             async authorize(credentials, request) {
                 if (!credentials?.email || !credentials?.password) {
@@ -52,6 +55,18 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
 
                 const user = await db.user.findUnique({
                     where: { email },
+                    select: {
+                        id: true,
+                        email: true,
+                        name: true,
+                        image: true,
+                        role: true,
+                        password: true,
+                        accountState: true,
+                        emailVerified: true,
+                        mfaEnabled: true,
+                        mfaSecret: true,
+                    },
                 });
 
                 if (!user || !user.password) {
@@ -76,6 +91,14 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
 
                 if (!isPasswordValid) {
                     return null;
+                }
+
+                if (user.mfaEnabled) {
+                    const otp = String(credentials.otp || "").trim();
+                    const mfaSecret = decryptNullable(user.mfaSecret);
+                    if (!mfaSecret || !verifyTotpCode(mfaSecret, otp)) {
+                        return null;
+                    }
                 }
 
                 if ((user.accountState ?? AccountState.ACTIVE) !== AccountState.ACTIVE) {

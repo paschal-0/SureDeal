@@ -273,7 +273,13 @@ export default async function TransactionsPage({
   const showCount = transactions.length;
   const credit = completedCredit._sum.amount ?? BigInt(0);
   const debit = completedDebit._sum.amount ?? BigInt(0);
+  const netFlow = credit - debit;
   const availableBalance = credit > debit ? credit - debit : BigInt(0);
+  const summaryLabel = isAdmin ? "Net Flow (Filtered)" : "Available Balance";
+  const summaryValue = isAdmin ? netFlow : availableBalance;
+  const summaryNote = isAdmin
+    ? "Completed credit minus completed debit for current filters."
+    : "Estimated from your completed transactions.";
 
   const exportHref = buildFilterHref({
     flow: flowFilter,
@@ -493,16 +499,15 @@ export default async function TransactionsPage({
               </div>
               <div className="relative z-10">
                 <p className="font-label text-xs font-bold uppercase tracking-[0.2em] text-[#566E00]/75">
-                  Available Balance
+                  {summaryLabel}
                 </p>
                 <h4 className="mt-1 font-mono text-5xl font-bold text-[#566E00] md:text-3xl">
-                  {formatCurrency(availableBalance)}
+                  {formatCurrency(summaryValue)}
                 </h4>
-                <div className="mt-4 flex items-center gap-2">
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-[#566E00]/10">
-                    <div className="h-full w-3/4 rounded-full bg-[#566E00]" />
-                  </div>
-                  <span className="text-xs font-bold text-[#566E00]">75%</span>
+                <p className="mt-1 text-[11px] font-medium text-[#566E00]/80">{summaryNote}</p>
+                <div className="mt-4 space-y-1.5 text-xs font-semibold text-[#566E00]/85">
+                  <p>Credit: {formatCurrency(credit)}</p>
+                  <p>Debit: {formatCurrency(debit)}</p>
                 </div>
               </div>
             </div>

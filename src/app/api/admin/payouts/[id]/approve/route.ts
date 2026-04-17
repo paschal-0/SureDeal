@@ -23,7 +23,7 @@ export async function POST(
     const note = typeof body?.note === "string" ? body.note.trim() : undefined;
     const { id } = await params;
 
-    const payout = await approveAndDispatchQueuedPayout({
+    const result = await approveAndDispatchQueuedPayout({
       payoutTransactionId: id,
       approverId: session.user.id,
       note,
@@ -41,13 +41,24 @@ export async function POST(
       userAgent: req.headers.get("user-agent") || undefined,
       metadata: {
         note,
-        payoutStatus: payout.status,
+        payoutStatus: result.payout.status,
+        dispatched: result.dispatched,
+        approvalCount: result.approvalCount,
+        requiredApprovals: result.requiredApprovals,
       },
     });
 
     return NextResponse.json({
-      message: "Payout approved and dispatched",
-      payout,
+      message: result.dispatched
+        ? "Payout approved and dispatched"
+        : "Payout approval recorded. Awaiting additional approver(s).",
+      payout: result.payout,
+      workflow: {
+        dispatched: result.dispatched,
+        approvalCount: result.approvalCount,
+        requiredApprovals: result.requiredApprovals,
+        approvalsRemaining: result.approvalsRemaining,
+      },
     });
   } catch (error) {
     logger.error("Payout approval error", {

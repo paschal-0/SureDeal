@@ -23,7 +23,25 @@ const BASE_NAV_ITEMS: readonly AdminNavItem[] = [
   {
     group: "Trust",
     label: "Dispute Queue",
-    href: "/dashboard/admin/disputes",
+    href: "/dashboard/admin/trust",
+    permission: "DISPUTE_MANAGE",
+  },
+  {
+    group: "Trust",
+    label: "Assignment Board",
+    href: "/dashboard/admin/trust/assignment",
+    permission: "DISPUTE_MANAGE",
+  },
+  {
+    group: "Trust",
+    label: "High-Risk Queue",
+    href: "/dashboard/admin/trust/high-risk",
+    permission: "DISPUTE_MANAGE",
+  },
+  {
+    group: "Trust",
+    label: "SLA & Quality",
+    href: "/dashboard/admin/trust/quality",
     permission: "DISPUTE_MANAGE",
   },
   {
@@ -33,9 +51,21 @@ const BASE_NAV_ITEMS: readonly AdminNavItem[] = [
     permission: "KYC_MANAGE",
   },
   {
+    group: "Trust",
+    label: "Risk Review Inbox",
+    href: "/dashboard/admin/risk/reviews",
+    permission: "DISPUTE_MANAGE",
+  },
+  {
     group: "Ops",
     label: "Finance Exceptions",
     href: "/dashboard/admin/finance",
+    permission: "FINANCE_MANAGE",
+  },
+  {
+    group: "Ops",
+    label: "Reconciliation Console",
+    href: "/dashboard/admin/reconciliation",
     permission: "FINANCE_MANAGE",
   },
   {
@@ -64,6 +94,12 @@ const BASE_NAV_ITEMS: readonly AdminNavItem[] = [
   },
   {
     group: "Ops",
+    label: "Incident Console",
+    href: "/dashboard/admin/incidents",
+    permission: "OPERATIONS_RUN",
+  },
+  {
+    group: "Ops",
     label: "User State",
     href: "/dashboard/admin/users",
     permission: "MANAGE_USER_STATE",
@@ -77,13 +113,13 @@ const BASE_NAV_ITEMS: readonly AdminNavItem[] = [
   {
     group: "Governance",
     label: "Invite Admin",
-    href: "/dashboard/admin/users/invite",
+    href: "/dashboard/admin/super",
     permission: "MANAGE_INVITATIONS",
   },
   {
     group: "Governance",
     label: "Invitation Queue",
-    href: "/dashboard/admin/invitations",
+    href: "/dashboard/admin/super",
     permission: "MANAGE_INVITATIONS",
   },
   {

@@ -27,6 +27,8 @@ describe("validation schemas", () => {
       email: "john@example.com",
       phone: "08012345678",
       password: "StrongPass1",
+      acceptTerms: true,
+      acceptPrivacy: true,
     });
 
     expect(parsed.email).toBe("john@example.com");

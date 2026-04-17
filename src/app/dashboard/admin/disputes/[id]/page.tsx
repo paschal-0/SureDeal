@@ -22,6 +22,7 @@ import { getDisputePlaybook } from "@/lib/dispute-policy";
 import { getDisputeThreadState } from "@/lib/dispute-thread";
 import { hasAdminPermission } from "@/lib/rbac";
 import { formatCurrency } from "@/lib/utils";
+import { RoleScopedAdminShell } from "@/app/dashboard/admin/_components/role-shell";
 import { AdminDisputeWorkbenchActions } from "./workbench-actions-client";
 import { DisputeThreadClient } from "@/app/dashboard/_components/dispute-thread-client";
 
@@ -236,7 +237,13 @@ export default async function AdminDisputeDetailWorkbenchPage({
       : "UNDER_REVIEW";
 
   return (
-    <div className="min-h-screen bg-[#F8FAF3] dark:bg-[#050813] text-[#191C18] dark:text-[#EFF2EB]">
+    <RoleScopedAdminShell
+      role={session.user.role}
+      title="Dispute Workbench"
+      subtitle="Full case review workspace across timeline, evidence, CV analysis, and adjudication controls."
+      activeHref="/dashboard/admin/disputes"
+    >
+      <div className="min-h-screen bg-[#F8FAF3] dark:bg-[#050813] text-[#191C18] dark:text-[#EFF2EB]">
       <nav className="sticky top-0 z-50 flex w-full items-center justify-between bg-[#F2F4ED] dark:bg-[#0B1227]/90 px-6 py-3 backdrop-blur-2xl">
         <div className="flex items-center gap-8">
           <span className="font-headline text-4xl font-bold tracking-tight md:text-2xl">SureDeal</span>
@@ -299,7 +306,7 @@ export default async function AdminDisputeDetailWorkbenchPage({
               <span className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#747963] dark:text-[#8B97B5]">Escrow Summary</span>
               <div className="mt-3 rounded-3xl bg-white dark:bg-[#111A42] p-4">
                 <span className="font-mono text-5xl font-bold text-[#007431] md:text-3xl">
-                  {formatCurrency(dispute.escrow.amount, dispute.escrow.currency).replace(/^[^\d-+]+/, "â‚¦")}
+                  {formatCurrency(dispute.escrow.amount, dispute.escrow.currency).replace(/^[^\d-+]+/, "₦")}
                 </span>
                 <p className="mt-1 text-sm text-[#747963] dark:text-[#8B97B5]">Secured in Vault {dispute.escrow.id.slice(0, 4).toUpperCase()}</p>
               </div>
@@ -403,7 +410,7 @@ export default async function AdminDisputeDetailWorkbenchPage({
                   : "--"}
               </p>
               <p className="mt-1 text-xs text-[#747963] dark:text-[#8B97B5]">
-                {(dispute.visionSummary?.status || "PENDING").replaceAll("_", " ")} â€¢{" "}
+                {(dispute.visionSummary?.status || "PENDING").replaceAll("_", " ")} •{" "}
                 {(dispute.visionSummary?.severity || "N/A").replaceAll("_", " ")}
               </p>
             </div>
@@ -633,7 +640,8 @@ export default async function AdminDisputeDetailWorkbenchPage({
           </div>
         </aside>
       </main>
-    </div>
+      </div>
+    </RoleScopedAdminShell>
   );
 }
 

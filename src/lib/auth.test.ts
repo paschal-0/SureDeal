@@ -265,9 +265,11 @@ describe("auth configuration", () => {
       image: "https://example.com/avatar.png",
       role: "SELLER",
     });
-    expect(dbModule.db.user.findUnique).toHaveBeenCalledWith({
-      where: { email: "user@example.com" },
-    });
+    expect(dbModule.db.user.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { email: "user@example.com" },
+      })
+    );
     expect(dbModule.db.user.update).toHaveBeenCalledTimes(1);
   });
 

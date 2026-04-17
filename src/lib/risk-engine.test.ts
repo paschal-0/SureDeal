@@ -6,6 +6,7 @@ import {
 } from "./risk-engine";
 import { db } from "./db";
 import { writeAdminAuditLog } from "./audit-log";
+import { createRiskReviewCase } from "./risk-review";
 
 vi.mock("./db", () => ({
   db: {
@@ -20,9 +21,14 @@ vi.mock("./audit-log", () => ({
   writeAdminAuditLog: vi.fn(async () => undefined),
 }));
 
+vi.mock("./risk-review", () => ({
+  createRiskReviewCase: vi.fn(async () => ({ id: "risk_case_1" })),
+}));
+
 describe("risk-engine", () => {
   const mockedDb = vi.mocked(db, true);
   const mockedWriteAudit = vi.mocked(writeAdminAuditLog);
+  const mockedCreateRiskReviewCase = vi.mocked(createRiskReviewCase);
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -39,6 +45,7 @@ describe("risk-engine", () => {
       _count: { _all: 0 },
       _sum: { amount: BigInt(0) },
     } as never);
+    mockedCreateRiskReviewCase.mockResolvedValue({ id: "risk_case_1" } as never);
   });
 
   it("returns allow when no risky signals are present", async () => {
@@ -101,6 +108,7 @@ describe("risk-engine", () => {
 
     expect(["MANUAL_REVIEW_HOLD", "TEMPORARY_BLOCK"]).toContain(decision.action);
     expect(decision.score).toBeGreaterThanOrEqual(60);
+    expect(mockedCreateRiskReviewCase).toHaveBeenCalled();
   });
 
   it("builds deterministic client payloads", () => {

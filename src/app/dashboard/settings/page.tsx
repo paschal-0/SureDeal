@@ -3,21 +3,25 @@ import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { decryptNullable } from "@/lib/encryption";
+import { hasAdminRole } from "@/lib/rbac";
 import { Bell, Handshake, Home, Menu, Settings, UserCircle2 } from "lucide-react";
 import { SettingsForm } from "./form-client";
 
 export default async function SettingsPage() {
   const session = await auth();
   if (!session?.user?.id) redirect("/session-expired");
+  const isAdmin = hasAdminRole(session.user.role);
 
   const user = await db.user.findUnique({
     where: { id: session.user.id },
     select: {
       name: true,
+      bio: true,
       email: true,
       phone: true,
       role: true,
       kycStatus: true,
+      mfaEnabled: true,
       bankName: true,
       bankCode: true,
       bankAccountNo: true,
@@ -72,12 +76,14 @@ export default async function SettingsPage() {
             <Link href="/dashboard/settings" className="border-b-2 border-[#C8F542] pb-0.5">
               <Settings className="h-5 w-5 text-[#006C52]" />
             </Link>
-            <Link
-              href="/dashboard/escrows/new"
-              className="hidden rounded-full bg-[#C8F542] px-6 py-2.5 text-sm font-bold text-[#566E00] transition-transform hover:scale-100 active:scale-95 sm:inline-flex"
-            >
-              Create Deal
-            </Link>
+            {!isAdmin ? (
+              <Link
+                href="/dashboard/escrows/new"
+                className="hidden rounded-full bg-[#C8F542] px-6 py-2.5 text-sm font-bold text-[#566E00] transition-transform hover:scale-100 active:scale-95 sm:inline-flex"
+              >
+                Create Deal
+              </Link>
+            ) : null}
             <Link
               href="/dashboard/settings"
               className="flex h-10 w-10 items-center justify-center rounded-full bg-[#1E2430] text-sm font-bold text-white ring-2 ring-[#C8F542]"

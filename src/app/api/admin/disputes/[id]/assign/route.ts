@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { writeAdminAuditLog } from "@/lib/audit-log";
+import { bulkAssignDisputesByAdmin } from "@/lib/escrow-engine";
 import { getRequestIp } from "@/lib/rate-limit";
 import { hasAdminPermission } from "@/lib/rbac";
 import { adminAssignDisputeSchema } from "@/lib/validations";
@@ -28,66 +29,26 @@ export async function PATCH(
       disputeId: id,
     });
 
-    const dispute = await db.dispute.findUnique({
+    const existing = await db.dispute.findUnique({
       where: { id },
-      select: {
-        id: true,
-        status: true,
-        assignedAdminId: true,
-      },
+      select: { id: true, assignedAdminId: true, status: true },
     });
-
-    if (!dispute) {
+    if (!existing) {
       return NextResponse.json({ error: "Dispute not found" }, { status: 404 });
     }
-
-    let assignee:
-      | {
-          id: string;
-          name: string | null;
-          email: string;
-          role: string;
-        }
-      | null = null;
-
-    if (validated.assigneeId) {
-      assignee = await db.user.findUnique({
-        where: { id: validated.assigneeId },
-        select: {
-          id: true,
-          name: true,
-          email: true,
-          role: true,
-        },
-      });
-
-      if (!assignee || !hasAdminPermission(assignee.role, "DISPUTE_MANAGE")) {
-        return NextResponse.json(
-          { error: "Assignee must be a dispute admin user" },
-          { status: 400 }
-        );
-      }
-    }
-
-    const assignedAt = assignee ? new Date() : null;
-    const updated = await db.dispute.update({
+    await bulkAssignDisputesByAdmin({
+      disputeIds: [id],
+      assigneeId: validated.assigneeId,
+      adminId: session.user.id,
+    });
+    const updated = await db.dispute.findUnique({
       where: { id },
-      data: {
-        assignedAdminId: assignee?.id ?? null,
-        assignedAt,
-      },
       select: {
         id: true,
         status: true,
         assignedAdminId: true,
         assignedAt: true,
-        assignedAdmin: {
-          select: {
-            id: true,
-            name: true,
-            email: true,
-          },
-        },
+        assignedAdmin: { select: { id: true, name: true, email: true } },
       },
     });
 
@@ -99,14 +60,14 @@ export async function PATCH(
       ipAddress: getRequestIp(req.headers),
       userAgent: req.headers.get("user-agent") || undefined,
       metadata: {
-        previousAssigneeId: dispute.assignedAdminId,
-        assigneeId: updated.assignedAdminId,
-        status: updated.status,
+        previousAssigneeId: existing.assignedAdminId,
+        assigneeId: updated?.assignedAdminId ?? null,
+        status: updated?.status ?? existing.status,
       },
     });
 
     return NextResponse.json({
-      message: updated.assignedAdminId
+      message: updated?.assignedAdminId
         ? "Dispute assignment updated"
         : "Dispute unassigned",
       dispute: updated,

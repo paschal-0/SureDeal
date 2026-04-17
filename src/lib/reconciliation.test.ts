@@ -59,6 +59,10 @@ vi.mock("./ops-alert", () => ({
   sendOpsAlert: vi.fn(async () => undefined),
 }));
 
+vi.mock("./reconciliation-review", () => ({
+  syncReconciliationReviewItems: vi.fn(async () => undefined),
+}));
+
 vi.mock("./logger", () => ({
   logger: {
     info: vi.fn(),

@@ -62,7 +62,7 @@ function makeGetRequest(url: string): NextRequest {
 
 const validBody = {
   title: "Laptop Sale",
-  amount: 120000,
+  amount: 80000,
   currency: "NGN",
   category: "PRODUCT",
   initiatorRole: "BUYER",
@@ -115,7 +115,7 @@ describe("POST /api/escrows", () => {
       } as never)
       .mockResolvedValueOnce(null as never);
 
-    const response = await POST(makePostRequest(validBody));
+    const response = await POST(makePostRequest({ ...validBody, amount: 120000 }));
     expect(response.status).toBe(403);
   });
 
@@ -149,13 +149,19 @@ describe("POST /api/escrows", () => {
         email: "buyer@example.com",
         kycStatus: "VERIFIED",
       } as never)
-      .mockResolvedValueOnce(null as never);
+      .mockResolvedValueOnce({
+        id: "seller_1",
+        email: "seller@example.com",
+        kycStatus: "VERIFIED",
+        accountState: "ACTIVE",
+        emailVerified: new Date("2026-04-01T00:00:00.000Z"),
+      } as never);
     mockedCreateEscrowOrInvite.mockResolvedValue({
       kind: "escrow_created",
       escrow: { id: "esc_1" },
     } as never);
 
-    const response = await POST(makePostRequest(validBody));
+    const response = await POST(makePostRequest({ ...validBody, amount: 120000 }));
     const payload = await response.json();
 
     expect(response.status).toBe(201);

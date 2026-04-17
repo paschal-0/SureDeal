@@ -82,6 +82,9 @@ describe("escrow-engine transactional behavior", () => {
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
       user: {
+        findMany: vi.fn().mockResolvedValue([
+          { id: "admin_1", role: "ADMIN" },
+        ]),
         findUnique: vi
           .fn()
           .mockResolvedValueOnce({
@@ -97,6 +100,7 @@ describe("escrow-engine transactional behavior", () => {
       dispute: {
         findFirst: vi.fn().mockResolvedValue(null),
         count: vi.fn().mockResolvedValue(0),
+        groupBy: vi.fn().mockResolvedValue([]),
         create: vi.fn().mockResolvedValue({ id: "dsp_1" }),
       },
       disputeMessage: {

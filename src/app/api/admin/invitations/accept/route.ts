@@ -6,6 +6,10 @@ import {
   invitationRoleLabel,
   normalizeInvitationEmail,
 } from "@/lib/admin-invitations";
+import {
+  ADMIN_INVITE_SESSION_COOKIE,
+  getAdminInviteCookieOptions,
+} from "@/lib/admin-invite-session";
 import { writeAdminAuditLog } from "@/lib/audit-log";
 import { issueEmailVerificationOtp } from "@/lib/auth-tokens";
 import { auth } from "@/lib/auth";
@@ -42,6 +46,36 @@ function tooManyRequests(message: string, retryAfterMs: number) {
   );
 }
 
+function clearInviteSessionCookie(response: NextResponse) {
+  try {
+    response.cookies.set(ADMIN_INVITE_SESSION_COOKIE, "", {
+      ...getAdminInviteCookieOptions(),
+      maxAge: 0,
+    });
+  } catch {
+    // Keep response resilient in unit test/runtime environments
+    // that do not expose mutable cookie helpers on response objects.
+  }
+}
+
+function getInviteTokenFromRequestCookie(req: NextRequest) {
+  const cookieStore = (req as NextRequest & {
+    cookies?: { get: (name: string) => { value: string } | undefined };
+  }).cookies;
+  if (cookieStore && typeof cookieStore.get === "function") {
+    return cookieStore.get(ADMIN_INVITE_SESSION_COOKIE)?.value?.trim() || "";
+  }
+
+  const cookieHeader = req.headers.get("cookie");
+  if (!cookieHeader) return "";
+  const entry = cookieHeader
+    .split(";")
+    .map((part) => part.trim())
+    .find((part) => part.startsWith(`${ADMIN_INVITE_SESSION_COOKIE}=`));
+  if (!entry) return "";
+  return decodeURIComponent(entry.slice(ADMIN_INVITE_SESSION_COOKIE.length + 1)).trim();
+}
+
 export async function POST(req: NextRequest) {
   try {
     const ip = getRequestIp(req.headers);
@@ -57,8 +91,24 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const body = await req.json();
-    const validated = adminAcceptInvitationSchema.parse(body);
+    let rawBody: unknown = {};
+    try {
+      rawBody = await req.json();
+    } catch {
+      rawBody = {};
+    }
+    const body =
+      rawBody && typeof rawBody === "object" && !Array.isArray(rawBody)
+        ? (rawBody as Record<string, unknown>)
+        : {};
+    const tokenFromBody =
+      typeof body.token === "string" ? body.token.trim() : "";
+    const tokenFromCookie = getInviteTokenFromRequestCookie(req);
+    const effectiveToken = tokenFromBody || tokenFromCookie;
+    const validated = adminAcceptInvitationSchema.parse({
+      ...body,
+      token: effectiveToken,
+    });
     const tokenHash = hashAdminInvitationToken(validated.token);
     const tokenRateLimit = await consumeRateLimit({
       key: `admin-invitations:accept:token:${tokenHash}:${ip}`,
@@ -265,7 +315,7 @@ export async function POST(req: NextRequest) {
       },
     });
 
-    return NextResponse.json({
+    const response = NextResponse.json({
       message: "Invitation accepted successfully.",
       invitation: {
         id: result.invitation.id,
@@ -277,6 +327,8 @@ export async function POST(req: NextRequest) {
       acceptanceType: result.acceptanceType,
       verificationRequired: result.acceptanceType === "new",
     });
+    clearInviteSessionCookie(response);
+    return response;
   } catch (error) {
     if (error instanceof Error && error.name === "ZodError") {
       return NextResponse.json(
@@ -285,10 +337,19 @@ export async function POST(req: NextRequest) {
       );
     }
     if (error instanceof InvitationAcceptError) {
-      return NextResponse.json(
+      const response = NextResponse.json(
         { error: error.message, code: error.code },
         { status: error.status }
       );
+      if (
+        error.code === "INVALID_TOKEN" ||
+        error.code === "EXPIRED" ||
+        error.code === "REVOKED" ||
+        error.code === "USED"
+      ) {
+        clearInviteSessionCookie(response);
+      }
+      return response;
     }
     logger.error("Admin invitation accept error", {
       error: error instanceof Error ? error.message : "unknown",
