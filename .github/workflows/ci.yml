@@ -25,21 +25,22 @@ jobs:
         with:
           node-version: 20.19.0
           cache: npm
+          cache-dependency-path: web/package-lock.json
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --prefix web
 
       - name: Generate Prisma Client
-        run: npx prisma generate
+        run: npm --prefix web exec -- prisma generate --schema web/prisma/schema.prisma
 
       - name: Lint
-        run: npm run lint
+        run: npm --prefix web run lint
 
       - name: Test
-        run: npm run test
+        run: npm --prefix web run test
 
       - name: Build
-        run: npm run build
+        run: npm --prefix web run build
 
   e2e:
     runs-on: ubuntu-latest
@@ -76,18 +77,19 @@ jobs:
         with:
           node-version: 20.19.0
           cache: npm
+          cache-dependency-path: web/package-lock.json
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --prefix web
 
       - name: Install Playwright browser
-        run: npx playwright install --with-deps chromium
+        run: npm --prefix web exec -- playwright install --with-deps chromium
 
       - name: Generate Prisma Client
-        run: npx prisma generate
+        run: npm --prefix web exec -- prisma generate --schema web/prisma/schema.prisma
 
       - name: Apply migrations
-        run: npx prisma migrate deploy
+        run: npm --prefix web exec -- prisma migrate deploy --schema web/prisma/schema.prisma
 
       - name: Run E2E
-        run: npm run test:e2e
+        run: npm --prefix web run test:e2e

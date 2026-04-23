@@ -46,3 +46,11 @@ next-env.d.ts
 
 /src/generated/prisma
 /storage/evidence
+
+# monorepo apps
+/web/.next
+/web/node_modules
+/mobile/node_modules
+/mobile/.expo
+/mobile/dist
+

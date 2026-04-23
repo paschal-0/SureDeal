@@ -658,3 +658,101 @@
 - Dashboard cards, tables, tabs, and drawers must map directly to current backend permissions.
 - Role router behavior (`/dashboard/admin`) must be explicitly designed and documented.
 - Super/legacy admin governance actions must include confirmation, reason capture, and outcome states.
+
+## 23) Unified Receipt & Print Template Addendum (Required)
+- The system needs one reusable institutional-grade template for any printable or downloadable document.
+- This template must support receipts, escrow summaries, transaction confirmations, dispute snapshots, and admin/export printouts without redesigning per use case.
+- Output should be auto-filled by backend payloads while preserving one consistent SureDeal brand language.
+
+### 47. Global Print Template System (Reusable)
+- Goal: define a single master print framework that can be populated for many document intents.
+- Required use cases (minimum):
+- Payment receipt (funding, payout, refund).
+- Escrow detail printout (deal terms + lifecycle state).
+- Transaction confirmation slip.
+- Dispute summary and resolution outcome.
+- Admin governance/audit extract.
+- Delivery formats:
+- PDF-first layout.
+- Printer-friendly A4 and US Letter variants.
+- In-app print preview mode (screen) and export mode (final).
+
+### 48. Institutional Branding and Trust Signals
+- The template must feel like a top-tier financial institution output, not a generic web print page.
+- Mandatory brand layer:
+- SureDeal logo lockup in header.
+- Soft diagonal watermark pattern with repeated "SureDeal" marks at low opacity.
+- Optional large center watermark token for sensitive/internal variants.
+- Metadata trust strip:
+- Document ID (monospaced).
+- Generation timestamp (UTC + local).
+- Issued by (system/admin/user context).
+- Verification status chip.
+- Footer trust marks:
+- compliance line (for example: "Digitally generated - no wet signature required"),
+- support/contact line,
+- optional legal disclaimer block.
+
+### 49. Layout Architecture (Template Zones)
+- The designer must create one modular page architecture with these zones:
+- Top Header Zone:
+- brand lockup, doc title, doc type badge, status chip.
+- Identity Zone:
+- party blocks (payer/payee, buyer/seller, actor/target) with role labels.
+- Financial Summary Zone:
+- amount card(s), fee breakdown, totals, currency, settlement method.
+- Primary Detail Table Zone:
+- structured key/value rows and line items.
+- Event Timeline Zone (optional):
+- key status transitions with timestamps.
+- Notes & Conditions Zone:
+- terms, inspection period, resolution conditions, policy notes.
+- Verification Zone:
+- QR placeholder + short verification URL + hash/reference text.
+- Footer Zone:
+- page number, generated-at, organization/legal details.
+
+### 50. Data-Driven Variant Rules (Auto-Fill Contract)
+- The template must be designed as a componentized document schema, not a fixed one-off layout.
+- Required variant behavior:
+- Show/hide sections by payload flags (for example, timeline optional, dispute block optional).
+- Variable row density (short receipt vs long escrow detail).
+- Multi-page continuation design with repeated header/footer logic.
+- Long-text wrapping rules for descriptions, notes, evidence refs.
+- Numeric formatting conventions:
+- currency aligned right,
+- reference fields monospaced,
+- dates in clear finance format.
+- Empty/missing-data handling:
+- show neutral placeholders ("Not provided") without breaking structure.
+
+### 51. Print Quality, Accessibility, and Security Rules
+- Print quality rules:
+- high-contrast text for grayscale printer compatibility,
+- no critical information conveyed by color alone,
+- avoid heavy backgrounds that wash out on office printers.
+- Accessibility rules:
+- minimum print legibility for small text blocks,
+- clear hierarchy for headings, values, and metadata,
+- table lines subtle but visible.
+- Security rules:
+- include document reference and checksum/hash placeholder.
+- include anti-tamper note area ("Verify at suredeal.com/verify-doc").
+- provide "Internal Copy" stamp variant for admin-only exports.
+
+### 52. AI Designer Prompt (Use As-Is)
+- Copy/paste prompt for design generation:
+- "Design a unified SureDeal document template system for print and PDF export, styled like a premium financial institution. The system must use one reusable master template that can be auto-filled for multiple document types: payment receipt, escrow detail printout, transaction confirmation, dispute summary, and admin audit extract. Use SureDeal branding with elegant institutional typography, structured whitespace, and subtle trust-focused accents. Include a low-opacity SureDeal watermark pattern across pages and support an optional central watermark for sensitive variants. Build modular zones: header (logo, title, status, doc type), identity blocks (parties and roles), financial summary cards, line-item/details table, optional timeline, notes/terms, verification block (QR placeholder + verification URL + hash/ref), and compliance footer. Define robust variant logic so sections can appear/disappear based on payload without breaking layout. Must support A4 and US Letter print standards, screen preview mode, and multi-page continuation with repeated headers/footers. Ensure grayscale print legibility, strong alignment for currency and references, and no color-only meaning. Include sample variants for: funding receipt, payout receipt, escrow agreement summary, dispute resolution report, and admin governance report. Deliver desktop preview frames, print-accurate page frames, token references, and component specs for engineering handoff."
+
+## 24) Prototype Expansion (Document Output Journeys)
+- Journey 16: Escrow funded -> generate receipt -> preview -> download PDF -> print.
+- Journey 17: Escrow detail page -> "Print Summary" -> multi-page template render.
+- Journey 18: Dispute resolved -> resolution printout with timeline and decision notes.
+- Journey 19: Admin audit export -> internal stamped document variant.
+
+## 25) Updated Completion Criteria (Print Template Scope)
+- Final delivery is incomplete unless sections 47-52 are designed and documented.
+- One reusable template system must handle all listed document variants.
+- Watermarking, verification block, and document reference standards are mandatory.
+- A4 + US Letter print fidelity and multi-page behavior must be explicitly shown.
+- Template must be ready for backend auto-fill without manual visual edits per document.

@@ -260,3 +260,182 @@ Fees are deducted from the **seller's payout** at release time. Buyer pays the f
 > [!IMPORTANT]
 > **Payment provider alignment**: Runtime uses **Paystack** as primary PSP, with provider-agnostic extension still possible later.
 
+---
+
+## 24) Document Output & Print Contract Addendum (Backend-Safe)
+
+This section maps directly to `docs/redesign_plan.md` section `23-25` and defines the engineering contract for reusable receipts/printouts.
+
+### Scope
+- One canonical document engine for:
+- payment receipts (funding, payout, refund),
+- escrow summary printouts,
+- transaction confirmations,
+- dispute outcome reports,
+- admin governance/audit extracts.
+- Output formats:
+- in-app print preview HTML,
+- downloadable PDF (A4 + US Letter),
+- printer-safe layout.
+
+### Canonical Document Envelope (Required)
+- Every generated document must conform to one normalized envelope so the template renderer remains generic.
+
+```ts
+type DocumentKind =
+  | "PAYMENT_RECEIPT"
+  | "ESCROW_SUMMARY"
+  | "TRANSACTION_CONFIRMATION"
+  | "DISPUTE_REPORT"
+  | "ADMIN_AUDIT_EXTRACT";
+
+type DocumentAudience = "EXTERNAL" | "INTERNAL";
+
+interface DocumentEnvelope {
+  id: string; // public doc id (e.g., DOC-XXXX)
+  kind: DocumentKind;
+  audience: DocumentAudience;
+  title: string;
+  statusLabel: string; // FUNDED, SETTLED, REFUNDED, RESOLVED, etc.
+  generatedAtIso: string;
+  generatedBy: {
+    actorId?: string;
+    actorName: string;
+    actorRole?: string;
+    source: "SYSTEM" | "USER" | "ADMIN";
+  };
+  verification: {
+    shortCode: string; // human-readable reference
+    hash: string; // immutable checksum of normalized payload
+    verifyUrl: string; // e.g. /verify-doc?code=...
+  };
+  parties: Array<{
+    role: string; // BUYER, SELLER, PAYER, PAYEE, ADMIN, TARGET, etc.
+    name: string;
+    email?: string;
+    idRef?: string;
+  }>;
+  financialSummary?: {
+    currency: "NGN";
+    subtotalMinor: bigint;
+    feeMinor?: bigint;
+    netMinor?: bigint;
+    lines: Array<{ label: string; amountMinor: bigint }>;
+  };
+  detailRows: Array<{ key: string; value: string }>;
+  lineItems?: Array<{
+    description: string;
+    qty?: number;
+    unitAmountMinor?: bigint;
+    totalAmountMinor: bigint;
+  }>;
+  timeline?: Array<{ atIso: string; label: string; note?: string }>;
+  notes?: string[];
+  legal?: {
+    disclaimer?: string;
+    supportContact?: string;
+    internalStamp?: "INTERNAL_COPY" | null;
+  };
+}
+```
+
+### Render Architecture (Modular)
+- Add a documents module with strict separation:
+- `src/lib/documents/builders.ts`:
+- maps domain records to `DocumentEnvelope`.
+- `src/lib/documents/normalize.ts`:
+- deterministic normalization for hashing and signing.
+- `src/lib/documents/verify.ts`:
+- checksum/hash generation and verification helpers.
+- `src/lib/documents/render-html.ts`:
+- server-rendered print HTML adapter used by preview + PDF.
+- `src/lib/documents/render-pdf.ts`:
+- PDF renderer pipeline from canonical print HTML.
+- `src/lib/documents/types.ts`:
+- shared types and enums.
+
+### API Contracts
+- `POST /api/documents/generate`
+- Input:
+- `kind`, `sourceId`, `audience`, optional `options`.
+- Behavior:
+- validates role + ownership,
+- builds envelope from source data,
+- computes hash and verification code,
+- returns preview URL + download URL.
+
+- `GET /api/documents/:id`
+- Returns metadata and canonical envelope for authorized viewers.
+
+- `GET /api/documents/:id/preview`
+- Returns print-ready HTML using shared template zones.
+
+- `GET /api/documents/:id/download`
+- Returns PDF binary (A4 default; `?paper=letter` supported).
+
+- `GET /api/documents/verify?code=...`
+- Public verification endpoint:
+- validates code/hash,
+- returns minimal authenticity response without exposing sensitive fields.
+
+### Persistence Model (Recommended)
+- Add `DocumentArtifact` table:
+- `id`, `kind`, `sourceType`, `sourceId`, `audience`, `referenceCode`, `hash`, `generatedById`, `createdAt`.
+- `payloadSnapshot` (JSON) for immutable reconstruction and audit.
+- `pdfStorageKey` (nullable) for cached PDF artifact.
+- Indexes:
+- `(kind, sourceType, sourceId)`,
+- unique `referenceCode`,
+- `(createdAt)`.
+
+### Access Control Rules
+- External documents:
+- only escrow participants for that escrow/transaction.
+- Internal documents:
+- admin roles only (`AUDIT_READ`, `FINANCE_MANAGE`, `DISPUTE_MANAGE`, or `SUPER_ADMIN` depending on kind).
+- Verification endpoint must never expose:
+- raw PII fields,
+- full financial breakdown beyond verification-safe summary.
+
+### Template Safety Rules
+- Amounts stored and rendered from minor units only.
+- Currency hard-locked to `NGN` for MVP.
+- Timestamps always include timezone context in rendered output.
+- Missing optional values must render explicit placeholders ("Not provided"), never blank holes.
+- Multi-page output must repeat:
+- header identity strip,
+- document id/reference,
+- page number.
+
+### Watermark and Institutional Controls
+- Renderer must support payload flags:
+- `showPatternWatermark: boolean` (default true),
+- `showCenterWatermark: boolean` (default false, internal/sensitive only),
+- `internalStamp: "INTERNAL_COPY" | null`.
+- Watermark assets must be deterministic and non-user-editable.
+
+### Audit and Idempotency
+- Log every generation event to `AdminAuditLog` for admin-generated artifacts.
+- Include:
+- `action: "document.generate"`,
+- `targetType`, `targetId`, `metadata.kind`, `metadata.referenceCode`.
+- Support idempotent generation key:
+- `actorId + kind + sourceId + audience + templateVersion`.
+- If same key repeats, return existing artifact metadata instead of duplicating.
+
+### Engineering Phasing
+- Phase A:
+- envelope types + builders for `PAYMENT_RECEIPT`, `ESCROW_SUMMARY`.
+- preview endpoint + HTML template render.
+- Phase B:
+- PDF download pipeline + `DocumentArtifact` persistence + verify endpoint.
+- Phase C:
+- add dispute/admin variants + internal watermark/stamp modes.
+
+### Done Criteria (Backend)
+- One shared schema (`DocumentEnvelope`) used by all document variants.
+- Preview and PDF use same data contract and same template zone mapping.
+- Hash/reference verification works for all generated artifacts.
+- RBAC and ownership checks enforced on every document endpoint.
+- No document variant requires custom one-off renderer outside the shared system.
+
